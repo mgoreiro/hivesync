@@ -10,6 +10,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 #[derive(Serialize, Clone, Default)]
 pub struct Progress {
@@ -86,6 +87,76 @@ fn helper_evict(helper: &Path, p: &Path) -> bool {
     Command::new(helper).arg("evict").arg(p).output().map(|o| o.status.success()).unwrap_or(false)
 }
 
+// ---------- espacio en disco ----------
+
+/// Espacio libre (bytes) en el volumen que contiene `p`.
+pub fn free_space(p: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
+}
+
+/// Bytes que se pueden copiar sin tocar la reserva.
+pub fn budget(free: u64, reserve_mb: u64) -> u64 {
+    free.saturating_sub(reserve_mb * 1_000_000)
+}
+
+/// Cuántos archivos (por orden) caben en un lote: máximo `batch_max` y `budget` bytes.
+/// Devuelve 0 si ni el primero cabe en el presupuesto.
+pub fn pick_batch(sizes: &[u64], budget: u64, batch_max: u64) -> usize {
+    let limit = batch_max.min(budget);
+    let mut bytes = 0u64;
+    let mut n = 0;
+    for &s in sizes {
+        if n == 0 {
+            if s > budget {
+                return 0;
+            }
+        } else if bytes + s > limit {
+            break;
+        }
+        bytes += s;
+        n += 1;
+    }
+    n
+}
+
+fn mb(b: u64) -> u64 {
+    b / 1_000_000
+}
+
+/// Pausa hasta que haya `need` bytes de presupuesto. Devuelve false si se cancela.
+fn wait_for_space(app: &AppHandle, root: &Path, reserve_mb: u64, need: u64, cancel: &AtomicBool, prog: &mut Progress) -> bool {
+    prog.phase = "paused".into();
+    let free = free_space(root).unwrap_or(0);
+    let msg = format!(
+        "Sin espacio en disco: quedan {} MB libres, se necesitan {} MB más {} MB de reserva. Libera espacio y la sincronización continuará sola.",
+        mb(free), mb(need), reserve_mb
+    );
+    prog.message = msg.clone();
+    emit(app, prog);
+    log(app, format!("⏸ {msg}"));
+    let _ = app.dialog().message(format!("HiveSync ha pausado «{}».\n\n{msg}", prog.name)).title("HiveSync: poco espacio en disco").kind(MessageDialogKind::Warning).show(|_| {});
+    loop {
+        for _ in 0..5 {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        if let Some(f) = free_space(root) {
+            if budget(f, reserve_mb) >= need {
+                log(app, "▶ Hay espacio de nuevo, continúo.");
+                return true;
+            }
+        }
+    }
+}
+
 // ---------- escaneo ----------
 
 fn scan(root: &Path, dir: &Path, out: &mut Vec<FileItem>) -> std::io::Result<()> {
@@ -153,18 +224,28 @@ pub fn run_folder(app: &AppHandle, db: &Db, settings: &Settings, folder: &Folder
     log(app, format!("{} archivos nuevos o modificados ({} MB)", todo.len(), prog.total_bytes / 1_000_000));
 
     let batch_max = settings.batch_mb.max(1) * 1_000_000;
-    let mut it = todo.into_iter().peekable();
+    let mut queue: std::collections::VecDeque<FileItem> = todo.into();
 
-    while it.peek().is_some() && !cancel.load(Ordering::Relaxed) {
+    while !queue.is_empty() && !cancel.load(Ordering::Relaxed) {
         // 1) componer lote
-        let mut batch: Vec<FileItem> = vec![];
-        let mut bytes = 0u64;
-        while let Some(f) = it.peek() {
-            if !batch.is_empty() && bytes + f.size > batch_max {
-                break;
+        // (el lote se reduce si hay poco espacio; si ni un archivo cabe, se pausa)
+        let batch: Vec<FileItem> = loop {
+            let sizes: Vec<u64> = queue.iter().take(10_000).map(|f| f.size).collect();
+            let bud = match free_space(&root) {
+                Some(f) => budget(f, settings.reserve_mb),
+                None => u64::MAX,
+            };
+            let n = pick_batch(&sizes, bud, batch_max);
+            if n > 0 {
+                break queue.drain(..n).collect();
             }
-            bytes += f.size;
-            batch.push(it.next().unwrap());
+            let need = sizes[0];
+            if !wait_for_space(app, &root, settings.reserve_mb, need, cancel, &mut prog) {
+                break vec![];
+            }
+        };
+        if batch.is_empty() {
+            break;
         }
 
         // 2) copiar
@@ -235,4 +316,36 @@ pub fn run_folder(app: &AppHandle, db: &Db, settings: &Settings, folder: &Folder
     prog.message = if cancelled { "Cancelado.".into() } else { format!("{} archivos sincronizados.", prog.done_files) };
     emit(app, &prog);
     Ok(Outcome { files: prog.done_files, bytes: prog.done_bytes, total, cancelled })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_respeta_reserva() {
+        assert_eq!(budget(5_000_000_000, 2000), 3_000_000_000);
+        assert_eq!(budget(1_000_000_000, 2000), 0);
+    }
+
+    #[test]
+    fn lote_limitado_por_tamano_y_por_espacio() {
+        let s = [100, 100, 100, 100];
+        assert_eq!(pick_batch(&s, 10_000, 250), 2); // límite del lote
+        assert_eq!(pick_batch(&s, 250, 10_000), 2); // límite de espacio
+        assert_eq!(pick_batch(&s, 1_000, 1_000), 4);
+    }
+
+    #[test]
+    fn archivo_grande_va_solo_si_cabe() {
+        assert_eq!(pick_batch(&[900, 10], 1_000, 500), 1); // mayor que el lote pero cabe
+        assert_eq!(pick_batch(&[900, 10], 800, 500), 0); // no cabe: pausa
+        assert_eq!(pick_batch(&[], 800, 500), 0);
+    }
+
+    #[test]
+    fn free_space_funciona() {
+        assert!(free_space(Path::new("/")).unwrap() > 0);
+        assert!(free_space(Path::new("/no/existe/seguro")).is_none());
+    }
 }

@@ -56,11 +56,18 @@ pub struct Settings {
     pub batch_mb: u64,
     /// Expulsar la copia local cuando termine de subir.
     pub evict: bool,
+    /// Espacio libre (MB) que nunca se debe consumir al copiar lotes.
+    #[serde(default = "default_reserve")]
+    pub reserve_mb: u64,
+}
+
+fn default_reserve() -> u64 {
+    2000
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { batch_mb: 500, evict: true }
+        Settings { batch_mb: 500, evict: true, reserve_mb: default_reserve() }
     }
 }
 
@@ -180,6 +187,7 @@ impl Db {
         Settings {
             batch_mb: get("batch_mb").and_then(|v| v.parse().ok()).unwrap_or(d.batch_mb),
             evict: get("evict").map(|v| v == "1").unwrap_or(d.evict),
+            reserve_mb: get("reserve_mb").and_then(|v| v.parse().ok()).unwrap_or(d.reserve_mb),
         }
     }
 
@@ -187,6 +195,7 @@ impl Db {
         let c = self.conn();
         let put = |k: &str, v: String| c.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![k, v]).map(|_| ()).map_err(es);
         put("batch_mb", s.batch_mb.max(10).to_string())?;
+        put("reserve_mb", s.reserve_mb.to_string())?;
         put("evict", if s.evict { "1" } else { "0" }.into())
     }
 
@@ -525,9 +534,9 @@ mod tests {
         let db = Db::open_memory().unwrap();
         let s = db.get_settings();
         assert_eq!((s.batch_mb, s.evict), (500, true));
-        db.set_settings(&Settings { batch_mb: 5, evict: false }).unwrap();
+        db.set_settings(&Settings { batch_mb: 5, evict: false, reserve_mb: 123 }).unwrap();
         let s = db.get_settings();
-        assert_eq!((s.batch_mb, s.evict), (10, false)); // mínimo de 10 MB
+        assert_eq!((s.batch_mb, s.evict, s.reserve_mb), (10, false, 123)); // mínimo de 10 MB
     }
 
     #[test]

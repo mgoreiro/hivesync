@@ -17,7 +17,7 @@ Puedes añadir tantas carpetas locales como quieras. Cada una tiene un **nombre 
 Cada sincronización se hace por lotes:
 
 1. Escanea la carpeta de origen y compara tamaño y fecha de modificación con lo ya sincronizado.
-2. Copia un lote de archivos (por defecto, hasta 500 MB).
+2. Copia un lote de archivos (por defecto, hasta 500 MB). Antes de cada lote mira el espacio libre del disco: si no cabe entero, lo reduce para no gastar la reserva (por defecto 2000 MB libres). Si ni un archivo cabe, **pausa**, avisa con un pop-up y continúa sola cuando hay espacio de nuevo (o al cancelar).
 3. Espera a que la extensión termine de subirlos.
 4. Expulsa la copia local de cada archivo subido (quedan como `dataless`, con 0 bytes en disco).
 5. Repite con el siguiente lote.
@@ -41,7 +41,7 @@ Todo se guarda en una base de datos SQLite, `~/Library/Application Support/dev.h
 | `folders` | nombre en Hivenet (único, sin distinguir mayúsculas), origen, activa, intervalo, estado de la última ejecución y próxima |
 | `files` | archivos ya sincronizados de cada carpeta (ruta, tamaño, fecha) |
 | `runs` | historial de ejecuciones (las últimas 50 por carpeta; las ejecuciones "al día" no se anotan) |
-| `settings` | tamaño de lote y liberar espacio |
+| `settings` | tamaño de lote, reserva de espacio libre y liberar espacio |
 
 Cambiar el nombre o el origen de una carpeta reinicia su registro de archivos y se vuelve a copiar entera. Quitar una carpeta de la lista borra su registro pero no toca nada en Hivenet.
 

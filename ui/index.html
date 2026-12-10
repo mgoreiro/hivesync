@@ -52,7 +52,8 @@
 
 <div class="card">
   <div class="row">
-    <div style="width:170px"><label>Tamaño de lote (MB)</label><input type="number" id="batch" min="10" step="50"></div>
+    <div style="width:150px"><label>Tamaño de lote (MB)</label><input type="number" id="batch" min="10" step="50"></div>
+    <div style="width:150px"><label>Reserva libre (MB)</label><input type="number" id="reserve" min="0" step="500" title="Espacio libre que HiveSync nunca consumirá; si no queda, pausa y avisa"></div>
     <div style="flex:1">
       <div class="chk" style="margin-top:0"><input type="checkbox" id="evict"><span>Liberar espacio local al terminar de subir</span></div>
       <div class="chk"><input type="checkbox" id="autostart"><span>Abrir al iniciar sesión (en segundo plano)</span></div>
@@ -164,10 +165,10 @@ $('start').onclick = () => invoke('sync_all');
 $('cancel').onclick = () => invoke('cancel_sync');
 
 async function saveSettings() {
-  try { await invoke('set_settings', { settings: { batch_mb: Math.max(10, +$('batch').value || 500), evict: $('evict').checked } }); }
+  try { await invoke('set_settings', { settings: { batch_mb: Math.max(10, +$('batch').value || 500), reserve_mb: Math.max(0, +$('reserve').value || 0), evict: $('evict').checked } }); }
   catch (e) { addLog(String(e), 'err'); }
 }
-$('batch').onchange = saveSettings; $('evict').onchange = saveSettings;
+$('batch').onchange = saveSettings; $('reserve').onchange = saveSettings; $('evict').onchange = saveSettings;
 $('autostart').onchange = async () => {
   try { const a = window.__TAURI__.autostart; $('autostart').checked ? await a.enable() : await a.disable(); }
   catch (e) { addLog('No se pudo cambiar el inicio automático: ' + e, 'err'); }
@@ -180,12 +181,12 @@ listen('sync-log-line', e => addLog(e.payload.message, e.payload.ok ? 'ok' : 'er
 listen('sync-progress', e => {
   const p = e.payload;
   $('fill').style.width = (p.total_bytes ? Math.min(100, p.done_bytes / p.total_bytes * 100) : (p.phase === 'done' ? 100 : 0)) + '%';
-  $('status').textContent = `[${p.name}] ${p.message}` + (p.total_files ? `  (${p.done_files}/${p.total_files})` : '');
+  $('status').className = p.phase === 'paused' ? 'err' : ''; $('status').textContent = (p.phase === 'paused' ? '⏸ ' : '') + `[${p.name}] ${p.message}` + (p.total_files ? `  (${p.done_files}/${p.total_files})` : '');
 });
 
 async function init() {
   const s = await invoke('get_settings');
-  $('batch').value = s.batch_mb; $('evict').checked = s.evict;
+  $('batch').value = s.batch_mb; $('reserve').value = s.reserve_mb; $('evict').checked = s.evict;
   try { $('autostart').checked = await window.__TAURI__.autostart.isEnabled(); } catch (_) { $('autostart').disabled = true; }
   const root = await invoke('hivenet_status');
   $('conn').innerHTML = root ? '<span class="ok">● Hivenet detectado</span>' : '<span class="err">● No encuentro la carpeta de Hivenet. Abre la app de Hivenet.</span>';

@@ -62,7 +62,10 @@ Cambiar el nombre o el origen de una carpeta reinicia su registro de archivos y 
 
 1. Descarga `HiveSync-1.0.0.dmg` (o genéralo con `scripts/release.sh`).
 2. Ábrelo y arrastra **HiveSync** a **Applications**.
-3. La app no está firmada: la primera vez, clic derecho → **Abrir** → **Abrir**.
+3. La app no está firmada con un certificado de Apple (solo con firma ad-hoc), así que macOS la bloquea la primera vez:
+   - **macOS 15 o posterior:** intenta abrirla, ve a **Ajustes del Sistema → Privacidad y seguridad**, baja hasta el aviso de HiveSync y pulsa **Abrir igualmente**.
+   - **Versiones anteriores:** clic derecho sobre la app → **Abrir** → **Abrir**.
+   - **Alternativa en el Terminal:** `xattr -dr com.apple.quarantine /Applications/HiveSync.app`
 
 El DMG incluye también el manual en PDF y la licencia. Dentro de la app, el botón **?** abre la ayuda (⌘?).
 

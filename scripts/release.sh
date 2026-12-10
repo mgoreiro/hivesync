@@ -16,8 +16,12 @@ swiftc -O helper/hvhelper.swift -o helper/hvhelper
 npm install --silent
 npx tauri build --bundles app
 
-echo "==> DMG"
+echo "==> Firma ad-hoc del paquete completo"
 APP=src-tauri/target/release/bundle/macos/HiveSync.app
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
+
+echo "==> DMG"
 mkdir -p "$STAGE/dmg"
 cp -R "$APP" "$STAGE/dmg/"
 ln -s /Applications "$STAGE/dmg/Applications"

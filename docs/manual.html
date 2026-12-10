@@ -39,7 +39,10 @@
 
 <h2>3. Instalación</h2>
 <ol><li>Abre el archivo <code>HiveSync-1.0.0.dmg</code>.</li><li>Arrastra <b>HiveSync</b> a la carpeta <b>Applications</b>.</li><li>Expulsa el disco HiveSync desde el Finder.</li><li>Abre HiveSync desde Aplicaciones.</li></ol>
-<div class="note"><b>La app no está firmada.</b> La primera vez macOS puede decir que no puede verificar al desarrollador. Haz clic derecho sobre HiveSync → <b>Abrir</b> → <b>Abrir</b>. Si aun así no abre, ve a Ajustes del Sistema → Privacidad y seguridad y pulsa <b>Abrir igualmente</b>. Solo hace falta una vez.</div>
+<div class="note"><b>La app no está firmada con un certificado de Apple.</b> Solo lleva firma ad-hoc, así que macOS la bloquea la primera vez que la abres («no se puede verificar que está libre de software malicioso» o «está dañada»). Solo hace falta una vez:
+<ul><li><b>macOS 15 o posterior:</b> intenta abrir HiveSync, ve a Ajustes del Sistema → Privacidad y seguridad, baja hasta el aviso de HiveSync y pulsa <b>Abrir igualmente</b>.</li>
+<li><b>Versiones anteriores:</b> clic derecho sobre HiveSync → <b>Abrir</b> → <b>Abrir</b>.</li>
+<li><b>Alternativa en el Terminal:</b> <code>xattr -dr com.apple.quarantine /Applications/HiveSync.app</code></li></ul></div>
 
 <h2>4. Primeros pasos</h2>
 <ol>
@@ -122,7 +125,7 @@
 <tr><td>«Sincronizando…» pero no avanza, línea en rojo con ⏸</td><td>Pausa por poco espacio en disco. Libera espacio o baja la reserva en Ajustes.</td></tr>
 <tr><td>Los archivos ocupan espacio local tras subirse</td><td>Comprueba que «Liberar espacio local» está activado. Si un archivo no se pudo liberar, el registro lo indica con «⚠».</td></tr>
 <tr><td>Se vuelven a copiar todos los archivos</td><td>Has cambiado el nombre en Hivenet o la carpeta de origen; eso reinicia el registro de esa carpeta.</td></tr>
-<tr><td>macOS no deja abrir la app</td><td>La app no está firmada. Ver la sección «Instalación».</td></tr></table>
+<tr><td>macOS no deja abrir la app o dice que está dañada</td><td>Es el bloqueo de Gatekeeper por no estar firmada con certificado de Apple. Ver la sección «Instalación».</td></tr></table>
 
 <h2>12. Límites conocidos</h2>
 <ul><li>Solo copia de local a la nube. <b>No propaga borrados</b>: lo que borres en tu Mac sigue en Hivenet.</li>

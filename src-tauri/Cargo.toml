@@ -1,6 +1,6 @@
 [package]
 name = "hivesync"
-version = "1.0.0"
+version = "1.0.1"
 description = "Sincroniza carpetas locales con Hivenet (macOS)"
 authors = ["Miguel Gonzalez Oreiro <mgoreiro@gmail.com>"]
 license = "MIT"

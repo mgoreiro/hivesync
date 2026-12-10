@@ -1,5 +1,11 @@
 # Cambios
 
+## 1.0.1 — 2026-12-10
+
+- **Corrige que la app no se pudiera abrir:** el paquete tenía la firma rota y macOS lo bloqueaba como «dañado». Ahora se firma el paquete completo (firma ad-hoc) y se verifica al empaquetar.
+- README y manual explican cómo abrir una app sin firma de Apple en macOS 15 o posterior (Privacidad y seguridad → Abrir igualmente).
+- La versión 1.0.0 tiene este fallo: usa la 1.0.1.
+
 ## 1.0.0 — 2026-12-10
 
 Primera versión estable.

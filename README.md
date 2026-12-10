@@ -1,6 +1,6 @@
 # HiveSync
 
-**Versión 1.0.0** · Licencia [MIT](LICENSE) · [Manual de usuario (PDF)](docs/HiveSync-Manual-1.0.0.pdf) · [Cambios](CHANGELOG.md)
+**Versión 1.0.1** · Licencia [MIT](LICENSE) · [Manual de usuario (PDF)](docs/HiveSync-Manual-1.0.1.pdf) · [Cambios](CHANGELOG.md)
 
 App de escritorio para macOS que copia una o varias carpetas locales a tu almacenamiento de **Hivenet** (Store) y libera el espacio local cuando termina de subir.
 
@@ -60,7 +60,7 @@ Cambiar el nombre o el origen de una carpeta reinicia su registro de archivos y 
 
 ## Instalación
 
-1. Descarga `HiveSync-1.0.0.dmg` (o genéralo con `scripts/release.sh`).
+1. Descarga `HiveSync-1.0.1.dmg` (o genéralo con `scripts/release.sh`).
 2. Ábrelo y arrastra **HiveSync** a **Applications**.
 3. La app no está firmada con un certificado de Apple (solo con firma ad-hoc), así que macOS la bloquea la primera vez:
    - **macOS 15 o posterior:** intenta abrirla, ve a **Ajustes del Sistema → Privacidad y seguridad**, baja hasta el aviso de HiveSync y pulsa **Abrir igualmente**.

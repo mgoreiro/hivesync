@@ -1,135 +1,177 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod db;
 mod engine;
+mod scheduler;
 
-use engine::{hivenet_root, load_config, run_sync, save_config, Config};
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use db::{Db, Folder, FolderEdit, Run, Settings};
+use scheduler::{JobQueue, QueueState};
+use std::sync::Arc;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, State};
 
-#[derive(Clone, Default)]
 struct AppState {
-    running: Arc<AtomicBool>,
-    cancel: Arc<AtomicBool>,
-    /// Último cambio detectado por carpeta (id del par → instante).
-    dirty: Arc<Mutex<HashMap<String, Instant>>>,
+    db: Db,
+    queue: Arc<JobQueue>,
+}
+
+type Res<T> = Result<T, String>;
+
+#[tauri::command]
+fn list_folders(s: State<AppState>) -> Res<Vec<Folder>> {
+    s.db.list_folders()
 }
 
 #[tauri::command]
-fn get_config(app: AppHandle) -> Config {
-    load_config(&app)
+fn add_folder(s: State<AppState>, source: String) -> Res<Folder> {
+    let hint = source.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+    s.db.add_folder(&source, &hint)
 }
 
 #[tauri::command]
-fn set_config(app: AppHandle, cfg: Config) -> Result<(), String> {
-    save_config(&app, &cfg)
+fn update_folder(s: State<AppState>, id: String, edit: FolderEdit) -> Res<Folder> {
+    s.db.update_folder(&id, &edit)
+}
+
+#[tauri::command]
+fn delete_folder(s: State<AppState>, id: String) -> Res<()> {
+    s.db.delete_folder(&id)
+}
+
+#[tauri::command]
+fn folder_history(s: State<AppState>, id: String) -> Res<Vec<Run>> {
+    s.db.history(&id, 20)
+}
+
+#[tauri::command]
+fn get_settings(s: State<AppState>) -> Settings {
+    s.db.get_settings()
+}
+
+#[tauri::command]
+fn set_settings(s: State<AppState>, settings: Settings) -> Res<()> {
+    s.db.set_settings(&settings)
 }
 
 #[tauri::command]
 fn hivenet_status() -> Option<String> {
-    hivenet_root().map(|p| p.to_string_lossy().to_string())
+    engine::hivenet_root().map(|p| p.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-fn cancel_sync(state: State<AppState>) {
-    state.cancel.store(true, Ordering::Relaxed);
+fn queue_state(s: State<AppState>) -> QueueState {
+    s.queue.snapshot()
 }
 
-#[tauri::command]
-fn is_running(state: State<AppState>) -> bool {
-    state.running.load(Ordering::Relaxed)
-}
-
-/// `only`: ids de las carpetas a sincronizar; `None` = todas las activas.
-fn spawn_sync(app: AppHandle, state: AppState, only: Option<Vec<String>>) {
-    if state.running.swap(true, Ordering::SeqCst) {
-        return; // ya hay una en curso
+fn enqueue(app: &AppHandle, s: &AppState, ids: &[String]) {
+    let mut changed = false;
+    for id in ids {
+        changed |= s.queue.push(id);
     }
-    state.cancel.store(false, Ordering::Relaxed);
-    std::thread::spawn(move || {
-        let cfg = load_config(&app);
-        let _ = app.emit("sync-state", "running");
-        let res = run_sync(&app, &cfg, only.as_deref(), &state.cancel);
-        let payload = match res {
-            Ok(msg) => serde_json::json!({ "ok": true, "message": msg }),
-            Err(e) => serde_json::json!({ "ok": false, "message": e }),
-        };
-        let _ = app.emit("sync-finished", payload);
-        state.running.store(false, Ordering::SeqCst);
-        let _ = app.emit("sync-state", "idle");
-    });
+    if changed {
+        let _ = app.emit("queue-state", s.queue.snapshot());
+    }
+}
+
+/// Sincroniza ya una carpeta (aunque esté desactivada o sin intervalo).
+#[tauri::command]
+fn sync_folder(app: AppHandle, s: State<AppState>, id: String) {
+    enqueue(&app, &s, &[id]);
 }
 
 #[tauri::command]
-fn start_sync(app: AppHandle, state: State<AppState>, ids: Option<Vec<String>>) {
-    spawn_sync(app, state.inner().clone(), ids);
+fn sync_all(app: AppHandle, s: State<AppState>) {
+    let ids = s.db.enabled_ids();
+    enqueue(&app, &s, &ids);
 }
 
-/// Vigila las carpetas de origen activas y sincroniza cada una 30 s después de su último cambio.
-fn start_watcher(app: AppHandle, state: AppState) {
-    std::thread::spawn(move || {
-        use notify::{RecursiveMode, Watcher};
-        let mut watched = String::new();
-        let mut watchers: Vec<notify::RecommendedWatcher> = vec![];
-        loop {
-            let cfg = load_config(&app);
-            let wanted: Vec<(String, String)> = if cfg.auto {
-                cfg.pairs.iter().filter(|p| p.enabled && !p.source.is_empty()).map(|p| (p.id.clone(), p.source.clone())).collect()
-            } else {
-                vec![]
-            };
-            let key = wanted.iter().map(|(i, s)| format!("{i}={s}")).collect::<Vec<_>>().join("|");
-            if key != watched {
-                watchers.clear();
-                state.dirty.lock().unwrap().clear();
-                watched = key;
-                for (id, source) in wanted {
-                    if !std::path::Path::new(&source).is_dir() {
-                        continue;
-                    }
-                    let dirty = state.dirty.clone();
-                    let pid = id.clone();
-                    if let Ok(mut w) = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
-                        if ev.is_ok() {
-                            dirty.lock().unwrap().insert(pid.clone(), Instant::now());
-                        }
-                    }) {
-                        if w.watch(std::path::Path::new(&source), RecursiveMode::Recursive).is_ok() {
-                            watchers.push(w);
-                        }
-                    }
-                }
-            }
-            if !watchers.is_empty() && !state.running.load(Ordering::Relaxed) {
-                let ready: Vec<String> = {
-                    let mut d = state.dirty.lock().unwrap();
-                    let ids: Vec<String> = d.iter().filter(|(_, t)| t.elapsed() >= Duration::from_secs(30)).map(|(k, _)| k.clone()).collect();
-                    for id in &ids {
-                        d.remove(id);
-                    }
-                    ids
-                };
-                if !ready.is_empty() {
-                    spawn_sync(app.clone(), state.clone(), Some(ready));
-                }
-            }
-            std::thread::sleep(Duration::from_secs(5));
-        }
-    });
+#[tauri::command]
+fn cancel_sync(app: AppHandle, s: State<AppState>) {
+    s.queue.cancel_all();
+    let _ = app.emit("queue-state", s.queue.snapshot());
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
 }
 
 fn main() {
-    let state = AppState::default();
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(state.clone())
-        .setup(move |app| {
-            start_watcher(app.handle().clone(), state.clone());
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
+        .setup(|app| {
+            let dir = app.path().app_config_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let db = Db::open(&dir.join("hivesync.db"))?;
+            let queue = Arc::new(JobQueue::default());
+            scheduler::start(app.handle().clone(), db.clone(), queue.clone());
+            app.manage(AppState { db, queue });
+
+            // Icono en la barra de menú.
+            let show = MenuItem::with_id(app, "show", "Mostrar HiveSync", true, None::<&str>)?;
+            let all = MenuItem::with_id(app, "all", "Sincronizar todo", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &all, &quit])?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().cloned().ok_or("sin icono")?)
+                .tooltip("HiveSync")
+                .menu(&menu)
+                .on_menu_event(|app, ev| match ev.id.as_ref() {
+                    "show" => show_main(app),
+                    "all" => {
+                        let s = app.state::<AppState>();
+                        let ids = s.db.enabled_ids();
+                        enqueue(app, &s, &ids);
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+
+            // Al arrancar con el sistema, la ventana empieza oculta.
+            if std::env::args().any(|a| a == "--hidden") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_config, set_config, hivenet_status, start_sync, cancel_sync, is_running])
-        .run(tauri::generate_context!())
+        // Cerrar la ventana la oculta: la app sigue sincronizando en segundo plano.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_folders,
+            add_folder,
+            update_folder,
+            delete_folder,
+            folder_history,
+            get_settings,
+            set_settings,
+            hivenet_status,
+            queue_state,
+            sync_folder,
+            sync_all,
+            cancel_sync
+        ])
+        .build(tauri::generate_context!())
         .expect("error al iniciar HiveSync");
+
+    app.run(|app, event| {
+        // Pulsar el icono del Dock con la ventana oculta la vuelve a mostrar.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            show_main(app);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app, event);
+    });
 }

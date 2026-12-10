@@ -1,6 +1,6 @@
 { "name": "hivesync", "version": "1.0.0", "private": true,
   "description": "Sincroniza carpetas locales con Hivenet (macOS)", "license": "MIT",
-  "author": "mgoreiro <mgoreiro@gmail.com>",
+  "author": "Miguel Gonzalez Oreiro <mgoreiro@gmail.com>",
   "repository": "github:mgoreiro/hivesync",
   "scripts": { "tauri": "tauri" },
   "devDependencies": { "@tauri-apps/cli": "^2" } }

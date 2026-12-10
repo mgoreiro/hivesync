@@ -2,7 +2,7 @@
 name = "hivesync"
 version = "1.0.0"
 description = "Sincroniza carpetas locales con Hivenet (macOS)"
-authors = ["mgoreiro <mgoreiro@gmail.com>"]
+authors = ["Miguel Gonzalez Oreiro <mgoreiro@gmail.com>"]
 license = "MIT"
 repository = "https://github.com/mgoreiro/hivesync"
 edition = "2021"

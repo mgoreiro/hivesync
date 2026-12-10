@@ -13,7 +13,7 @@
   },
   "bundle": {
     "active": true,
-    "copyright": "Copyright (c) 2026 mgoreiro. Licencia MIT.",
+    "copyright": "Copyright (c) 2026 Miguel Gonzalez Oreiro. Licencia MIT.",
     "category": "Utility",
     "shortDescription": "Sincroniza carpetas locales con Hivenet",
     "targets": ["app"],

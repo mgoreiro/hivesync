@@ -118,4 +118,4 @@ Cubren la base de datos (unicidad de nombres, programación, historial, cascada)
 
 ## Licencia
 
-MIT. Copyright (c) 2026 mgoreiro. Ver [LICENSE](LICENSE). HiveSync es un proyecto independiente, sin relación oficial con Hivenet.
+MIT. Copyright (c) 2026 Miguel Gonzalez Oreiro. Ver [LICENSE](LICENSE). HiveSync es un proyecto independiente, sin relación oficial con Hivenet.

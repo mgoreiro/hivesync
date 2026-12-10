@@ -12,11 +12,11 @@ La app de Hivenet para macOS monta tu almacenamiento como una carpeta normal med
 
 HiveSync no usa ninguna API de Hivenet. Copia archivos a esa carpeta y deja que la app de Hivenet los cifre y suba.
 
-Cada carpeta local se asocia a un nombre propio dentro de `My Disk` (por ejemplo, `~/Fotos` → `My Disk/Fotos 2026`). Las carpetas se sincronizan una detrás de otra, cada una con su propio registro de archivos.
+Puedes añadir tantas carpetas locales como quieras. Cada una tiene un **nombre propio** dentro de `My Disk` (por ejemplo, `~/Fotos` → `My Disk/Fotos 2026`) y, opcionalmente, un **intervalo en minutos** para sincronizarse sola. Sin intervalo, solo se sincroniza a mano.
 
-Cada carpeta se procesa por lotes:
+Cada sincronización se hace por lotes:
 
-1. Escanea la carpeta de origen y compara tamaño y fecha de modificación con un registro local de esa carpeta.
+1. Escanea la carpeta de origen y compara tamaño y fecha de modificación con lo ya sincronizado.
 2. Copia un lote de archivos (por defecto, hasta 500 MB).
 3. Espera a que la extensión termine de subirlos.
 4. Expulsa la copia local de cada archivo subido (quedan como `dataless`, con 0 bytes en disco).
@@ -24,10 +24,33 @@ Cada carpeta se procesa por lotes:
 
 Hivenet no libera el espacio por sí sola, por eso el paso 4 lo hace HiveSync. Así un disco casi lleno no se llena al sincronizar una carpeta grande.
 
+### Planificación
+
+- Un planificador revisa cada 20 s qué carpetas activas tienen la próxima ejecución vencida y las pone en una cola.
+- Un único trabajador procesa la cola de una en una, para no saturar la subida de Hivenet. Una carpeta que ya está en cola o en curso no se vuelve a encolar.
+- El intervalo cuenta desde que **termina** la última ejecución.
+- Si el Mac estuvo dormido o la app cerrada, al volver se hace una sola ejecución (no se recuperan las perdidas).
+- Al cerrar la ventana, la app sigue en la barra de menú y continúa sincronizando. "Salir" del icono de la barra la cierra del todo. Opcionalmente se abre al iniciar sesión, sin ventana.
+
+### Datos
+
+Todo se guarda en una base de datos SQLite, `~/Library/Application Support/dev.hivesync.app/hivesync.db`:
+
+| Tabla | Contenido |
+|---|---|
+| `folders` | nombre en Hivenet (único, sin distinguir mayúsculas), origen, activa, intervalo, estado de la última ejecución y próxima |
+| `files` | archivos ya sincronizados de cada carpeta (ruta, tamaño, fecha) |
+| `runs` | historial de ejecuciones (las últimas 50 por carpeta; las ejecuciones "al día" no se anotan) |
+| `settings` | tamaño de lote y liberar espacio |
+
+Cambiar el nombre o el origen de una carpeta reinicia su registro de archivos y se vuelve a copiar entera. Quitar una carpeta de la lista borra su registro pero no toca nada en Hivenet.
+
 ## Piezas
 
-- `src-tauri/src/engine.rs`: motor de sincronización (escaneo, lotes, espera, expulsión).
-- `src-tauri/src/main.rs`: comandos de Tauri y vigilante de cambios (sincroniza 30 s después del último cambio si la opción automática está activa).
+- `src-tauri/src/db.rs`: base de datos (carpetas, archivos, historial, ajustes) y sus tests.
+- `src-tauri/src/engine.rs`: sincronización de una carpeta (escaneo, lotes, espera, expulsión).
+- `src-tauri/src/scheduler.rs`: cola de trabajos, planificador y trabajador, con tests.
+- `src-tauri/src/main.rs`: comandos de Tauri, icono de la barra de menú y ciclo de vida de la ventana.
 - `ui/index.html`: interfaz (HTML sin framework).
 - `helper/hvhelper.swift`: ayudante nativo. `hvhelper status <ruta>` informa si un archivo está subido y descargado; `hvhelper evict <ruta>` libera su copia local con `FileManager.evictUbiquitousItem`.
 
@@ -53,15 +76,22 @@ La app no está firmada, así que macOS puede pedir confirmación la primera vez
 ## Uso
 
 1. Abre la app de Hivenet y comprueba que `My Disk` aparece en el Finder.
-2. Abre HiveSync y pulsa **Añadir carpeta** para cada carpeta local. El nombre en Hivenet se rellena con el de la carpeta; puedes cambiarlo.
-3. Cada nombre debe ser distinto, de un solo nivel (sin barras ni dos puntos) y no empezar por punto.
-4. Pulsa **Sincronizar** en una carpeta, **Sincronizar todo**, o activa la sincronización automática. Desmarcar una carpeta la excluye; quitarla de la lista no borra nada en Hivenet.
+2. Abre HiveSync y pulsa **Añadir carpeta** para cada carpeta local. El nombre en Hivenet se rellena con el de la carpeta (y se hace único si ya existe); puedes cambiarlo.
+3. El nombre debe ser de un solo nivel: sin barras ni dos puntos y sin empezar por punto.
+4. Para sincronizar sola, escribe los minutos en el campo de intervalo (mínimo 1). Vacío = solo manual.
+5. Pulsa **Sincronizar** en una carpeta o **Sincronizar todo**. Desmarcar una carpeta la excluye de las ejecuciones automáticas y de "Sincronizar todo".
 
-La configuración y un registro por carpeta (`manifest-<id>.json`) se guardan en `~/Library/Application Support/dev.hivesync.app/`.
+## Tests
+
+```bash
+cd src-tauri && cargo test
+```
+
+Cubren la base de datos (unicidad de nombres, programación, historial, cascada) y la cola de trabajos.
 
 ## Límites conocidos
 
 - Solo local → nube. No propaga borrados: lo que borres en local sigue en Hivenet.
 - Solo macOS, y con la app de Hivenet en ejecución.
 - Si Hivenet lleva 30 minutos sin subir nada, la sincronización se detiene con un error.
-- La cancelación y el modo automático no se han probado a fondo.
+- Si cancelas durante la subida de un archivo, ese archivo queda copiado en Hivenet pero no registrado, y la siguiente sincronización lo vuelve a copiar.

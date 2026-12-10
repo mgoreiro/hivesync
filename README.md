@@ -10,11 +10,13 @@ La app de Hivenet para macOS monta tu almacenamiento como una carpeta normal med
 ~/Library/CloudStorage/Hivenet/My Disk
 ```
 
-HiveSync no usa ninguna API de Hivenet. Copia archivos a esa carpeta y deja que la app de Hivenet los cifre y suba. Por lotes:
+HiveSync no usa ninguna API de Hivenet. Copia archivos a esa carpeta y deja que la app de Hivenet los cifre y suba.
 
 Cada carpeta local se asocia a un nombre propio dentro de `My Disk` (por ejemplo, `~/Fotos` → `My Disk/Fotos 2026`). Las carpetas se sincronizan una detrás de otra, cada una con su propio registro de archivos.
 
-1. Escanea la carpeta de origen y compara tamaño y fecha de modificación con un registro local (`manifest.json`).
+Cada carpeta se procesa por lotes:
+
+1. Escanea la carpeta de origen y compara tamaño y fecha de modificación con un registro local de esa carpeta.
 2. Copia un lote de archivos (por defecto, hasta 500 MB).
 3. Espera a que la extensión termine de subirlos.
 4. Expulsa la copia local de cada archivo subido (quedan como `dataless`, con 0 bytes en disco).

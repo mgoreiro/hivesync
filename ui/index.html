@@ -39,10 +39,53 @@
   #status { font-size:13px; color:var(--mut); min-height:18px; } #conn { font-size:12px; margin-top:6px; }
   #log { height:110px; overflow:auto; font:12px ui-monospace, Menlo, monospace; color:var(--mut); white-space:pre-wrap; }
   .ok { color:var(--ok); } .err { color:var(--err); }
+  .title { display:flex; justify-content:space-between; align-items:flex-start; }
+  button.help { width:28px; height:28px; padding:0; border-radius:50%; font-weight:700; }
+  #help { position:fixed; inset:0; background:rgba(0,0,0,.45); display:none; align-items:center; justify-content:center; padding:18px; z-index:10; }
+  #help.show { display:flex; }
+  #help .box { background:var(--card); border:1px solid var(--line); border-radius:12px; max-width:520px; width:100%; max-height:100%; display:flex; flex-direction:column; }
+  #help .hd { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line); }
+  #help .bd { overflow:auto; padding:4px 14px 14px; font-size:13px; line-height:1.45; }
+  #help h3 { font-size:13px; margin:14px 0 4px; } #help p, #help ul { margin:4px 0; } #help ul { padding-left:18px; }
+  #help .about { color:var(--mut); font-size:12px; border-top:1px solid var(--line); margin-top:14px; padding-top:8px; }
 </style>
 </head>
 <body>
-<div><h1>HiveSync</h1><div class="sub">Copia carpetas locales a Hivenet y libera el espacio en tu Mac.</div></div>
+<div class="title"><div><h1>HiveSync</h1><div class="sub">Copia carpetas locales a Hivenet y libera el espacio en tu Mac.</div></div>
+  <button class="help" id="helpBtn" title="Ayuda (⌘?)" aria-label="Ayuda">?</button></div>
+
+<div id="help"><div class="box" role="dialog" aria-label="Ayuda">
+  <div class="hd"><h2 style="font-size:15px">Ayuda de HiveSync</h2><button class="small" id="helpClose">Cerrar</button></div>
+  <div class="bd">
+    <h3>Primeros pasos</h3>
+    <ul>
+      <li>Abre la app de Hivenet y comprueba que aparece «● Hivenet detectado» en HiveSync.</li>
+      <li>Pulsa <b>+ Añadir carpeta</b> y elige la carpeta local. Puedes añadir todas las que quieras.</li>
+      <li>Cada carpeta tiene su <b>nombre en Hivenet</b> (único, sin «/» ni «:»). Se puede cambiar cuando quieras; al cambiarlo se vuelve a copiar entera.</li>
+      <li>Pulsa <b>Sincronizar</b> en una carpeta o <b>Sincronizar todo</b>.</li>
+    </ul>
+    <h3>Sincronización automática</h3>
+    <p>Escribe los <b>minutos</b> entre sincronizaciones en el campo de cada carpeta (mínimo 1). Vacío = solo manual. El intervalo cuenta desde que termina la última ejecución. Las carpetas se procesan de una en una. Si desmarcas una carpeta, queda excluida de lo automático y de «Sincronizar todo».</p>
+    <h3>Qué hace en cada ejecución</h3>
+    <p>Busca archivos nuevos o modificados, los copia por lotes a Hivenet, espera a que se suban y libera la copia local (quedan en Hivenet y siguen visibles en el Finder). No propaga borrados.</p>
+    <h3>Ajustes</h3>
+    <ul>
+      <li><b>Tamaño de lote:</b> MB que se copian antes de esperar la subida (por defecto 500).</li>
+      <li><b>Reserva libre:</b> espacio en disco que HiveSync nunca gastará (por defecto 2000 MB). Si no cabe ni un archivo, <b>pausa</b>, avisa con un pop-up y continúa sola al liberar espacio.</li>
+      <li><b>Liberar espacio local:</b> expulsa la copia local de lo ya subido.</li>
+      <li><b>Abrir al iniciar sesión:</b> arranca en segundo plano.</li>
+    </ul>
+    <h3>Segundo plano</h3>
+    <p>Al cerrar la ventana, HiveSync sigue en la barra de menú y continúa sincronizando. Para cerrarla del todo, usa <b>Salir</b> en el menú del icono.</p>
+    <h3>Si algo falla</h3>
+    <ul>
+      <li>«No encuentro la carpeta de Hivenet»: abre la app de Hivenet e inicia sesión.</li>
+      <li>«Hivenet lleva 30 minutos sin subir»: revisa la conexión y la app de Hivenet; se reintenta en la siguiente ejecución.</li>
+      <li>Un archivo cancelado a medias se vuelve a copiar en la siguiente ejecución.</li>
+    </ul>
+    <div class="about"><b>HiveSync <span id="ver">1.0.0</span></b> · Licencia MIT · © 2026 mgoreiro<br>Manual completo en PDF: incluido en el DMG y en la carpeta docs/ del repositorio.</div>
+  </div>
+</div></div>
 
 <div class="card" id="folders-card">
   <div class="head"><h2>Carpetas</h2><button class="small" id="add">+ Añadir carpeta</button></div>
@@ -163,6 +206,12 @@ $('add').onclick = async () => {
 };
 $('start').onclick = () => invoke('sync_all');
 $('cancel').onclick = () => invoke('cancel_sync');
+const helpShow = v => $('help').classList.toggle('show', v);
+$('helpBtn').onclick = () => helpShow(true);
+$('helpClose').onclick = () => helpShow(false);
+$('help').onclick = e => { if (e.target === $('help')) helpShow(false); };
+addEventListener('keydown', e => { if (e.key === 'Escape') helpShow(false); if (e.key === '?' && e.metaKey) helpShow(true); });
+try { window.__TAURI__.app.getVersion().then(v => { $('ver').textContent = v; }); } catch (_) {}
 
 async function saveSettings() {
   try { await invoke('set_settings', { settings: { batch_mb: Math.max(10, +$('batch').value || 500), reserve_mb: Math.max(0, +$('reserve').value || 0), evict: $('evict').checked } }); }

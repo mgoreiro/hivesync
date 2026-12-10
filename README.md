@@ -1,6 +1,10 @@
 # HiveSync
 
+**Versión 1.0.0** · Licencia [MIT](LICENSE) · [Manual de usuario (PDF)](docs/HiveSync-Manual-1.0.0.pdf) · [Cambios](CHANGELOG.md)
+
 App de escritorio para macOS que copia una o varias carpetas locales a tu almacenamiento de **Hivenet** (Store) y libera el espacio local cuando termina de subir.
+
+> **¿Todavía no tienes Hivenet?** [Regístrate aquí (enlace con referido)](https://www.hivenet.com/referral?referral_code=80jIWoenhjO3EBMlnY5ERrOZNkEJnLdTBD%2F4jZBj%2BmCkV5DTiKmv39zNpRR645iSw6SEHw%3D%3D). Es un enlace de referido del autor: si te registras con él, el autor puede recibir un beneficio del programa de referidos de Hivenet. HiveSync funciona igual sin él.
 
 ## Cómo funciona
 
@@ -54,6 +58,14 @@ Cambiar el nombre o el origen de una carpeta reinicia su registro de archivos y 
 - `ui/index.html`: interfaz (HTML sin framework).
 - `helper/hvhelper.swift`: ayudante nativo. `hvhelper status <ruta>` informa si un archivo está subido y descargado; `hvhelper evict <ruta>` libera su copia local con `FileManager.evictUbiquitousItem`.
 
+## Instalación
+
+1. Descarga `HiveSync-1.0.0.dmg` (o genéralo con `scripts/release.sh`).
+2. Ábrelo y arrastra **HiveSync** a **Applications**.
+3. La app no está firmada: la primera vez, clic derecho → **Abrir** → **Abrir**.
+
+El DMG incluye también el manual en PDF y la licencia. Dentro de la app, el botón **?** abre la ayuda (⌘?).
+
 ## Requisitos
 
 - macOS con la app de Hivenet instalada y la sesión iniciada.
@@ -69,7 +81,15 @@ npm install
 npx tauri build
 ```
 
-La app queda en `src-tauri/target/release/bundle/macos/HiveSync.app`. Hay que compilar el ayudante primero: `tauri.conf.json` lo incluye como recurso y no está en el repositorio.
+La app queda en `src-tauri/target/release/bundle/macos/HiveSync.app`. Para regenerar todo de una vez (manual PDF, app y DMG en `dist/`):
+
+```bash
+scripts/release.sh
+```
+
+El manual se escribe en `docs/manual.html` y se convierte a PDF con `scripts/html2pdf.swift` (WebKit, sin dependencias).
+
+La app compilada es `HiveSync.app`. Hay que compilar el ayudante primero: `tauri.conf.json` lo incluye como recurso y no está en el repositorio.
 
 La app no está firmada, así que macOS puede pedir confirmación la primera vez que se abre.
 
@@ -87,7 +107,7 @@ La app no está firmada, así que macOS puede pedir confirmación la primera vez
 cd src-tauri && cargo test
 ```
 
-Cubren la base de datos (unicidad de nombres, programación, historial, cascada) y la cola de trabajos.
+Cubren la base de datos (unicidad de nombres, programación, historial, cascada), la cola de trabajos y el cálculo de espacio libre y tamaño de lote (22 tests).
 
 ## Límites conocidos
 
@@ -95,3 +115,7 @@ Cubren la base de datos (unicidad de nombres, programación, historial, cascada)
 - Solo macOS, y con la app de Hivenet en ejecución.
 - Si Hivenet lleva 30 minutos sin subir nada, la sincronización se detiene con un error.
 - Si cancelas durante la subida de un archivo, ese archivo queda copiado en Hivenet pero no registrado, y la siguiente sincronización lo vuelve a copiar.
+
+## Licencia
+
+MIT. Copyright (c) 2026 mgoreiro. Ver [LICENSE](LICENSE). HiveSync es un proyecto independiente, sin relación oficial con Hivenet.

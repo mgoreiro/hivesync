@@ -1,6 +1,6 @@
 # HiveSync
 
-App de escritorio para macOS que copia una carpeta local a tu almacenamiento de **Hivenet** (Store) y libera el espacio local cuando termina de subir.
+App de escritorio para macOS que copia una o varias carpetas locales a tu almacenamiento de **Hivenet** (Store) y libera el espacio local cuando termina de subir.
 
 ## Cómo funciona
 
@@ -11,6 +11,8 @@ La app de Hivenet para macOS monta tu almacenamiento como una carpeta normal med
 ```
 
 HiveSync no usa ninguna API de Hivenet. Copia archivos a esa carpeta y deja que la app de Hivenet los cifre y suba. Por lotes:
+
+Cada carpeta local se asocia a un nombre propio dentro de `My Disk` (por ejemplo, `~/Fotos` → `My Disk/Fotos 2026`). Las carpetas se sincronizan una detrás de otra, cada una con su propio registro de archivos.
 
 1. Escanea la carpeta de origen y compara tamaño y fecha de modificación con un registro local (`manifest.json`).
 2. Copia un lote de archivos (por defecto, hasta 500 MB).
@@ -49,11 +51,11 @@ La app no está firmada, así que macOS puede pedir confirmación la primera vez
 ## Uso
 
 1. Abre la app de Hivenet y comprueba que `My Disk` aparece en el Finder.
-2. Abre HiveSync y elige la carpeta local.
-3. Indica la subcarpeta de destino dentro de `My Disk` (por defecto, `Backup`).
-4. Pulsa **Sincronizar ahora**, o activa la sincronización automática.
+2. Abre HiveSync y pulsa **Añadir carpeta** para cada carpeta local. El nombre en Hivenet se rellena con el de la carpeta; puedes cambiarlo.
+3. Cada nombre debe ser distinto, de un solo nivel (sin barras ni dos puntos) y no empezar por punto.
+4. Pulsa **Sincronizar** en una carpeta, **Sincronizar todo**, o activa la sincronización automática. Desmarcar una carpeta la excluye; quitarla de la lista no borra nada en Hivenet.
 
-La configuración se guarda en `~/Library/Application Support/dev.hivesync.app/`.
+La configuración y un registro por carpeta (`manifest-<id>.json`) se guardan en `~/Library/Application Support/dev.hivesync.app/`.
 
 ## Límites conocidos
 

@@ -7,7 +7,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "label": "main", "title": "HiveSync", "width": 560, "height": 700, "resizable": true }
+      { "label": "main", "title": "HiveSync", "width": 560, "height": 820, "resizable": true }
     ],
     "security": { "csp": null }
   },

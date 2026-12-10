@@ -8,39 +8,50 @@
   @media (prefers-color-scheme: dark) { :root { --bg:#1c1c1e; --card:#2c2c2e; --fg:#f5f5f7; --mut:#98989d; --line:#48484a; } }
   * { box-sizing: border-box; }
   body { margin:0; padding:20px; background:var(--bg); color:var(--fg); font:14px -apple-system, system-ui, sans-serif; }
-  h1 { font-size:20px; margin:0 0 4px; } .sub { color:var(--mut); margin-bottom:16px; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:13px; margin:0; } .sub { color:var(--mut); margin-bottom:16px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:14px; }
-  label { display:block; font-size:12px; color:var(--mut); margin:10px 0 4px; } label:first-child { margin-top:0; }
+  .head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
+  label { display:block; font-size:12px; color:var(--mut); margin:10px 0 4px; }
   .row { display:flex; gap:8px; align-items:center; }
   input[type=text], input[type=number] { width:100%; padding:7px 9px; border-radius:6px; border:1px solid var(--line); background:transparent; color:var(--fg); font:inherit; }
-  button { padding:7px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); font:inherit; cursor:pointer; }
+  input.bad { border-color:var(--err); }
+  button { padding:7px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--fg); font:inherit; cursor:pointer; white-space:nowrap; }
   button.primary { background:var(--acc); border-color:var(--acc); color:#1d1d1f; font-weight:600; }
+  button.small { padding:4px 10px; font-size:12px; } button.icon { padding:4px 8px; color:var(--mut); }
   button:disabled { opacity:.5; cursor:default; }
-  .chk { display:flex; gap:8px; align-items:center; margin-top:10px; color:var(--fg); font-size:14px; }
+  .pair { border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:10px; }
+  .pair.off { opacity:.55; }
+  .pair .top { display:flex; gap:8px; align-items:center; }
+  .pair .top input[type=text] { font-weight:600; }
+  .path { font-size:12px; color:var(--mut); margin-top:8px; display:flex; gap:8px; align-items:center; }
+  .path span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; }
+  .empty { color:var(--mut); font-size:13px; padding:6px 0 12px; }
+  .chk { display:flex; gap:8px; align-items:center; margin-top:10px; }
   .bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin:10px 0 6px; } .bar > div { height:100%; width:0; background:var(--acc); transition:width .2s; }
-  #status { font-size:13px; color:var(--mut); min-height:18px; } #conn { font-size:12px; }
-  #log { height:150px; overflow:auto; font:12px ui-monospace, Menlo, monospace; color:var(--mut); white-space:pre-wrap; }
+  #status { font-size:13px; color:var(--mut); min-height:18px; } #conn { font-size:12px; margin-top:10px; }
+  #log { height:130px; overflow:auto; font:12px ui-monospace, Menlo, monospace; color:var(--mut); white-space:pre-wrap; }
   .ok { color:var(--ok); } .err { color:var(--err); }
 </style>
 </head>
 <body>
 <h1>HiveSync</h1>
-<div class="sub">Copia una carpeta local a Hivenet y libera el espacio en tu Mac.</div>
+<div class="sub">Copia carpetas locales a Hivenet y libera el espacio en tu Mac.</div>
 
 <div class="card">
-  <label>Carpeta local</label>
-  <div class="row"><input type="text" id="source" readonly placeholder="Elige una carpeta…"><button id="pick">Elegir…</button></div>
-  <label>Subcarpeta en Hivenet (dentro de “My Disk”)</label>
-  <input type="text" id="dest" placeholder="Backup">
-  <label>Tamaño máximo de cada lote (MB)</label>
-  <input type="number" id="batch" min="10" step="50">
-  <div class="chk"><input type="checkbox" id="evict"><span>Liberar espacio local cuando termine de subir</span></div>
-  <div class="chk"><input type="checkbox" id="auto"><span>Sincronizar automáticamente (30 s después de un cambio)</span></div>
-  <div id="conn" style="margin-top:10px"></div>
+  <div class="head"><h2>Carpetas</h2><button class="small" id="add">+ Añadir carpeta</button></div>
+  <div id="pairs"></div>
+  <div id="conn"></div>
 </div>
 
 <div class="card">
-  <div class="row"><button class="primary" id="start">Sincronizar ahora</button><button id="cancel" disabled>Cancelar</button></div>
+  <label style="margin-top:0">Tamaño máximo de cada lote (MB)</label>
+  <input type="number" id="batch" min="10" step="50">
+  <div class="chk"><input type="checkbox" id="evict"><span>Liberar espacio local cuando termine de subir</span></div>
+  <div class="chk"><input type="checkbox" id="auto"><span>Sincronizar automáticamente (30 s después de un cambio)</span></div>
+</div>
+
+<div class="card">
+  <div class="row"><button class="primary" id="start">Sincronizar todo</button><button id="cancel" disabled>Cancelar</button></div>
   <div class="bar"><div id="fill"></div></div>
   <div id="status">Listo.</div>
 </div>
@@ -51,40 +62,83 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = id => document.getElementById(id);
-let cfg = {};
+let cfg = { pairs: [], batch_mb: 500, evict: true, auto: false };
+let running = false;
 
 function addLog(t, cls) { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = t; $('log').appendChild(d); $('log').scrollTop = 1e9; }
-function setRunning(r) { $('start').disabled = r; $('cancel').disabled = !r; }
+function setRunning(r) { running = r; $('start').disabled = r; $('cancel').disabled = !r; document.querySelectorAll('.pair .go').forEach(b => b.disabled = r); }
+function baseName(p) { return p.replace(/\/+$/, '').split('/').pop(); }
+function dupNames() { const c = {}; cfg.pairs.filter(p => p.enabled).forEach(p => { const k = p.dest_name.toLowerCase(); c[k] = (c[k] || 0) + 1; }); return c; }
+function nameError(p, dups) {
+  if (!p.enabled) return '';
+  if (!p.dest_name.trim()) return 'Pon un nombre para esta carpeta en Hivenet.';
+  if (p.dest_name !== p.dest_name.trim() || /[\/:]/.test(p.dest_name) || p.dest_name.startsWith('.')) return 'Nombre no válido: sin barras, dos puntos ni punto inicial.';
+  if (dups[p.dest_name.toLowerCase()] > 1) return 'Nombre repetido: cada carpeta necesita uno distinto.';
+  return '';
+}
 
 async function save() {
-  cfg = { source: $('source').value, dest_sub: $('dest').value, batch_mb: Math.max(10, +$('batch').value || 500), evict: $('evict').checked, auto: $('auto').checked };
-  await invoke('set_config', { cfg });
+  cfg.batch_mb = Math.max(10, +$('batch').value || 500);
+  cfg.evict = $('evict').checked; cfg.auto = $('auto').checked;
+  try { await invoke('set_config', { cfg }); } catch (e) { addLog(String(e), 'err'); }
 }
+
+function render() {
+  const box = $('pairs'); box.innerHTML = '';
+  if (!cfg.pairs.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = 'Aún no hay carpetas. Pulsa “Añadir carpeta”.'; box.appendChild(e); }
+  const dups = dupNames();
+  cfg.pairs.forEach((p, i) => {
+    const el = document.createElement('div'); el.className = 'pair' + (p.enabled ? '' : ' off');
+    const top = document.createElement('div'); top.className = 'top';
+    const en = document.createElement('input'); en.type = 'checkbox'; en.checked = p.enabled; en.title = 'Activa';
+    en.onchange = async () => { p.enabled = en.checked; await save(); render(); };
+    const name = document.createElement('input'); name.type = 'text'; name.value = p.dest_name; name.placeholder = 'Nombre en Hivenet';
+    if (nameError(p, dups)) name.classList.add('bad');
+    name.onchange = async () => { p.dest_name = name.value; await save(); render(); };
+    const go = document.createElement('button'); go.className = 'small go'; go.textContent = 'Sincronizar'; go.disabled = running;
+    go.onclick = async () => { await save(); await invoke('start_sync', { ids: [p.id] }); };
+    const del = document.createElement('button'); del.className = 'icon'; del.textContent = '✕'; del.title = 'Quitar (no borra nada en Hivenet)';
+    del.onclick = async () => { cfg.pairs.splice(i, 1); await save(); render(); };
+    top.append(en, name, go, del);
+    const path = document.createElement('div'); path.className = 'path';
+    const sp = document.createElement('span'); sp.textContent = p.source; sp.title = p.source;
+    const ch = document.createElement('button'); ch.className = 'small'; ch.textContent = 'Cambiar…';
+    ch.onclick = async () => { const d = await window.__TAURI__.dialog.open({ directory: true, multiple: false }); if (d) { p.source = d; await save(); render(); } };
+    path.append(sp, ch);
+    el.append(top, path);
+    const err = nameError(p, dups);
+    if (err) { const m = document.createElement('div'); m.className = 'err'; m.style.cssText = 'font-size:12px;margin-top:6px'; m.textContent = err; el.appendChild(m); }
+    box.appendChild(el);
+  });
+}
+
+$('add').onclick = async () => {
+  const d = await window.__TAURI__.dialog.open({ directory: true, multiple: false });
+  if (!d) return;
+  cfg.pairs.push({ id: crypto.randomUUID().slice(0, 8), source: d, dest_name: baseName(d), enabled: true });
+  await save(); render();
+};
+['batch','evict','auto'].forEach(id => $(id).addEventListener('change', save));
+$('start').onclick = async () => { await save(); await invoke('start_sync', { ids: null }); };
+$('cancel').onclick = () => invoke('cancel_sync');
 
 async function init() {
   cfg = await invoke('get_config');
-  $('source').value = cfg.source; $('dest').value = cfg.dest_sub; $('batch').value = cfg.batch_mb; $('evict').checked = cfg.evict; $('auto').checked = cfg.auto;
+  $('batch').value = cfg.batch_mb; $('evict').checked = cfg.evict; $('auto').checked = cfg.auto;
   const root = await invoke('hivenet_status');
   $('conn').innerHTML = root ? '<span class="ok">● Hivenet detectado</span>' : '<span class="err">● No encuentro la carpeta de Hivenet. Abre la app de Hivenet.</span>';
-  setRunning(await invoke('is_running'));
+  running = await invoke('is_running');
+  render(); setRunning(running);
 }
-
-$('pick').onclick = async () => {
-  const p = await window.__TAURI__.dialog.open({ directory: true, multiple: false });
-  if (p) { $('source').value = p; await save(); }
-};
-['dest','batch','evict','auto'].forEach(id => $(id).addEventListener('change', save));
-$('start').onclick = async () => { if (!$('source').value) { addLog('Elige primero una carpeta local.', 'err'); return; } await save(); await invoke('start_sync'); };
-$('cancel').onclick = () => invoke('cancel_sync');
 
 listen('sync-state', e => setRunning(e.payload === 'running'));
 listen('sync-log', e => addLog(e.payload));
 listen('sync-progress', e => {
   const p = e.payload;
   $('fill').style.width = (p.total_bytes ? Math.min(100, p.done_bytes / p.total_bytes * 100) : (p.phase === 'done' ? 100 : 0)) + '%';
-  $('status').textContent = p.message + (p.total_files ? `  (${p.done_files}/${p.total_files})` : '');
+  $('status').textContent = (p.pair ? `[${p.pair}] ` : '') + p.message + (p.total_files ? `  (${p.done_files}/${p.total_files})` : '');
 });
-listen('sync-finished', e => addLog(e.payload.message, e.payload.ok ? 'ok' : 'err'));
+listen('sync-finished', e => { addLog(e.payload.message, e.payload.ok ? 'ok' : 'err'); $('status').textContent = e.payload.message; });
 init();
 </script>
 </body>

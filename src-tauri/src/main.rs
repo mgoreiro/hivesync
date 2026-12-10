@@ -3,6 +3,7 @@
 mod engine;
 
 use engine::{hivenet_root, load_config, run_sync, save_config, Config};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,7 +13,8 @@ use tauri::{AppHandle, Emitter, State};
 struct AppState {
     running: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
-    dirty: Arc<Mutex<Option<Instant>>>,
+    /// Último cambio detectado por carpeta (id del par → instante).
+    dirty: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 #[tauri::command]
@@ -40,7 +42,8 @@ fn is_running(state: State<AppState>) -> bool {
     state.running.load(Ordering::Relaxed)
 }
 
-fn spawn_sync(app: AppHandle, state: AppState) {
+/// `only`: ids de las carpetas a sincronizar; `None` = todas las activas.
+fn spawn_sync(app: AppHandle, state: AppState, only: Option<Vec<String>>) {
     if state.running.swap(true, Ordering::SeqCst) {
         return; // ya hay una en curso
     }
@@ -48,55 +51,68 @@ fn spawn_sync(app: AppHandle, state: AppState) {
     std::thread::spawn(move || {
         let cfg = load_config(&app);
         let _ = app.emit("sync-state", "running");
-        let res = run_sync(&app, &cfg, &state.cancel);
-        match res {
-            Ok(msg) => {
-                let _ = app.emit("sync-finished", serde_json::json!({ "ok": true, "message": msg }));
-            }
-            Err(e) => {
-                let _ = app.emit("sync-finished", serde_json::json!({ "ok": false, "message": e }));
-            }
-        }
+        let res = run_sync(&app, &cfg, only.as_deref(), &state.cancel);
+        let payload = match res {
+            Ok(msg) => serde_json::json!({ "ok": true, "message": msg }),
+            Err(e) => serde_json::json!({ "ok": false, "message": e }),
+        };
+        let _ = app.emit("sync-finished", payload);
         state.running.store(false, Ordering::SeqCst);
         let _ = app.emit("sync-state", "idle");
     });
 }
 
 #[tauri::command]
-fn start_sync(app: AppHandle, state: State<AppState>) {
-    spawn_sync(app, state.inner().clone());
+fn start_sync(app: AppHandle, state: State<AppState>, ids: Option<Vec<String>>) {
+    spawn_sync(app, state.inner().clone(), ids);
 }
 
-/// Vigila la carpeta de origen y lanza una sincronización tras 30 s sin cambios.
+/// Vigila las carpetas de origen activas y sincroniza cada una 30 s después de su último cambio.
 fn start_watcher(app: AppHandle, state: AppState) {
     std::thread::spawn(move || {
         use notify::{RecursiveMode, Watcher};
         let mut watched = String::new();
-        let mut watcher: Option<notify::RecommendedWatcher> = None;
+        let mut watchers: Vec<notify::RecommendedWatcher> = vec![];
         loop {
             let cfg = load_config(&app);
-            let want = if cfg.auto { cfg.source.clone() } else { String::new() };
-            if want != watched {
-                watcher = None;
-                watched = want.clone();
-                if !want.is_empty() && std::path::Path::new(&want).is_dir() {
+            let wanted: Vec<(String, String)> = if cfg.auto {
+                cfg.pairs.iter().filter(|p| p.enabled && !p.source.is_empty()).map(|p| (p.id.clone(), p.source.clone())).collect()
+            } else {
+                vec![]
+            };
+            let key = wanted.iter().map(|(i, s)| format!("{i}={s}")).collect::<Vec<_>>().join("|");
+            if key != watched {
+                watchers.clear();
+                state.dirty.lock().unwrap().clear();
+                watched = key;
+                for (id, source) in wanted {
+                    if !std::path::Path::new(&source).is_dir() {
+                        continue;
+                    }
                     let dirty = state.dirty.clone();
+                    let pid = id.clone();
                     if let Ok(mut w) = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
                         if ev.is_ok() {
-                            *dirty.lock().unwrap() = Some(Instant::now());
+                            dirty.lock().unwrap().insert(pid.clone(), Instant::now());
                         }
                     }) {
-                        if w.watch(std::path::Path::new(&want), RecursiveMode::Recursive).is_ok() {
-                            watcher = Some(w);
+                        if w.watch(std::path::Path::new(&source), RecursiveMode::Recursive).is_ok() {
+                            watchers.push(w);
                         }
                     }
                 }
             }
-            if watcher.is_some() && !state.running.load(Ordering::Relaxed) {
-                let fire = matches!(*state.dirty.lock().unwrap(), Some(t) if t.elapsed() >= Duration::from_secs(30));
-                if fire {
-                    *state.dirty.lock().unwrap() = None;
-                    spawn_sync(app.clone(), state.clone());
+            if !watchers.is_empty() && !state.running.load(Ordering::Relaxed) {
+                let ready: Vec<String> = {
+                    let mut d = state.dirty.lock().unwrap();
+                    let ids: Vec<String> = d.iter().filter(|(_, t)| t.elapsed() >= Duration::from_secs(30)).map(|(k, _)| k.clone()).collect();
+                    for id in &ids {
+                        d.remove(id);
+                    }
+                    ids
+                };
+                if !ready.is_empty() {
+                    spawn_sync(app.clone(), state.clone(), Some(ready));
                 }
             }
             std::thread::sleep(Duration::from_secs(5));

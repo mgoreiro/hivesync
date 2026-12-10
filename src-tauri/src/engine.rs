@@ -1,5 +1,6 @@
 //! Motor de sincronización local → Hivenet (carpeta montada por File Provider).
 //!
+//! Cada "par" une una carpeta local con una carpeta de Hivenet que tiene nombre propio.
 //! Flujo por lotes: copiar → esperar a que la extensión suba → expulsar la copia local.
 
 use serde::{Deserialize, Serialize};
@@ -11,12 +12,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
+/// Una carpeta local y el nombre que recibe dentro de "My Disk".
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Pair {
+    pub id: String,
+    pub source: String,
+    /// Nombre de la carpeta en Hivenet (un solo nivel, dentro de "My Disk").
+    pub dest_name: String,
+    pub enabled: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
-    pub source: String,
-    /// Subcarpeta dentro de "My Disk" donde se copia.
-    pub dest_sub: String,
+    pub pairs: Vec<Pair>,
     /// Tamaño máximo de cada lote, en MB.
     pub batch_mb: u64,
     /// Expulsar la copia local cuando termine de subir.
@@ -27,7 +37,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { source: String::new(), dest_sub: "Backup".into(), batch_mb: 500, evict: true, auto: false }
+        Config { pairs: vec![], batch_mb: 500, evict: true, auto: false }
     }
 }
 
@@ -40,12 +50,13 @@ struct Entry {
 #[derive(Serialize, Deserialize, Default)]
 struct Manifest {
     source: String,
-    dest_sub: String,
+    dest_name: String,
     files: HashMap<String, Entry>,
 }
 
 #[derive(Serialize, Clone, Default)]
 pub struct Progress {
+    pub pair: String,
     pub phase: String,
     pub message: String,
     pub done_files: usize,
@@ -69,8 +80,10 @@ pub fn config_path(app: &AppHandle) -> PathBuf {
     dir.join("config.json")
 }
 
-fn manifest_path(app: &AppHandle) -> PathBuf {
-    config_path(app).with_file_name("manifest.json")
+/// Un registro de archivos sincronizados por cada par (el id se limpia para que sea un nombre de archivo seguro).
+fn manifest_path(app: &AppHandle, id: &str) -> PathBuf {
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    config_path(app).with_file_name(format!("manifest-{safe}.json"))
 }
 
 pub fn load_config(app: &AppHandle) -> Config {
@@ -78,8 +91,30 @@ pub fn load_config(app: &AppHandle) -> Config {
 }
 
 pub fn save_config(app: &AppHandle, cfg: &Config) -> Result<(), String> {
+    validate(cfg)?;
     let s = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     fs::write(config_path(app), s).map_err(|e| e.to_string())
+}
+
+/// Un nombre de destino válido es un único nivel: sin barras, sin ".." y sin ser oculto.
+pub fn valid_dest_name(name: &str) -> bool {
+    let n = name.trim();
+    !n.is_empty() && n == name && !n.contains('/') && !n.contains(':') && !n.starts_with('.')
+}
+
+fn validate(cfg: &Config) -> Result<(), String> {
+    let mut seen: Vec<String> = vec![];
+    for p in cfg.pairs.iter().filter(|p| p.enabled) {
+        if !valid_dest_name(&p.dest_name) {
+            return Err(format!("Nombre de destino no válido: “{}”. Usa un nombre simple, sin barras.", p.dest_name));
+        }
+        let key = p.dest_name.to_lowercase();
+        if seen.contains(&key) {
+            return Err(format!("El nombre “{}” está repetido. Cada carpeta necesita un nombre distinto.", p.dest_name));
+        }
+        seen.push(key);
+    }
+    Ok(())
 }
 
 /// Localiza `~/Library/CloudStorage/Hivenet*/My Disk`.
@@ -161,25 +196,59 @@ fn log(app: &AppHandle, msg: impl Into<String>) {
 
 // ---------- sincronización ----------
 
-pub fn run_sync(app: &AppHandle, cfg: &Config, cancel: &AtomicBool) -> Result<String, String> {
-    let src = PathBuf::from(&cfg.source);
+/// Sincroniza los pares activos (o solo los indicados en `only`), uno detrás de otro.
+pub fn run_sync(app: &AppHandle, cfg: &Config, only: Option<&[String]>, cancel: &AtomicBool) -> Result<String, String> {
+    validate(cfg)?;
+    let pairs: Vec<&Pair> = cfg
+        .pairs
+        .iter()
+        .filter(|p| only.map_or(p.enabled, |ids| ids.contains(&p.id)))
+        .collect();
+    if pairs.is_empty() {
+        return Err("No hay carpetas que sincronizar. Añade una y márcala como activa.".into());
+    }
+    let root = hivenet_root().ok_or("No encuentro la carpeta de Hivenet. ¿Está abierta la app de Hivenet?")?;
+    let helper = helper_path(app).ok_or("Falta el ayudante hvhelper.")?;
+
+    let mut total = 0usize;
+    let mut failed = 0usize;
+    for p in pairs {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(format!("Cancelado. {total} archivos sincronizados."));
+        }
+        let name = if p.dest_name.is_empty() { p.source.clone() } else { p.dest_name.clone() };
+        log(app, format!("── {name}"));
+        match run_pair(app, cfg, p, &root, &helper, cancel) {
+            Ok(n) => total += n,
+            Err(e) => {
+                failed += 1;
+                log(app, format!("✗ {name}: {e}"));
+            }
+        }
+    }
+    if failed > 0 {
+        return Err(format!("{total} archivos sincronizados; {failed} carpeta(s) con error."));
+    }
+    Ok(format!("Terminado: {total} archivos sincronizados."))
+}
+
+fn run_pair(app: &AppHandle, cfg: &Config, pair: &Pair, root: &Path, helper: &Path, cancel: &AtomicBool) -> Result<usize, String> {
+    let src = PathBuf::from(&pair.source);
     if !src.is_dir() {
         return Err("La carpeta de origen no existe.".into());
     }
-    let sub = cfg.dest_sub.trim().trim_matches('/');
-    if sub.contains("..") {
-        return Err("La subcarpeta de destino no es válida.".into());
+    if !valid_dest_name(&pair.dest_name) {
+        return Err("Falta un nombre válido para la carpeta en Hivenet.".into());
     }
-    let root = hivenet_root().ok_or("No encuentro la carpeta de Hivenet. ¿Está abierta la app de Hivenet?")?;
-    let dest = if sub.is_empty() { root } else { root.join(sub) };
-    let helper = helper_path(app).ok_or("Falta el ayudante hvhelper.")?;
+    let dest = root.join(&pair.dest_name);
+    let mpath = manifest_path(app, &pair.id);
 
-    let mut manifest: Manifest = fs::read_to_string(manifest_path(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    if manifest.source != cfg.source || manifest.dest_sub != cfg.dest_sub {
-        manifest = Manifest { source: cfg.source.clone(), dest_sub: cfg.dest_sub.clone(), files: HashMap::new() };
+    let mut manifest: Manifest = fs::read_to_string(&mpath).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if manifest.source != pair.source || manifest.dest_name != pair.dest_name {
+        manifest = Manifest { source: pair.source.clone(), dest_name: pair.dest_name.clone(), files: HashMap::new() };
     }
 
-    let mut prog = Progress { phase: "scan".into(), message: "Buscando cambios…".into(), ..Default::default() };
+    let mut prog = Progress { pair: pair.dest_name.clone(), phase: "scan".into(), message: "Buscando cambios…".into(), ..Default::default() };
     emit(app, &prog);
     let mut all = vec![];
     scan(&src, &src, &mut all).map_err(|e| format!("Error leyendo el origen: {e}"))?;
@@ -194,7 +263,8 @@ pub fn run_sync(app: &AppHandle, cfg: &Config, cancel: &AtomicBool) -> Result<St
         prog.phase = "done".into();
         prog.message = "Todo al día.".into();
         emit(app, &prog);
-        return Ok("Todo al día.".into());
+        log(app, "Todo al día.");
+        return Ok(0);
     }
     log(app, format!("{} archivos nuevos o modificados ({} MB)", todo.len(), prog.total_bytes / 1_000_000));
 
@@ -204,7 +274,7 @@ pub fn run_sync(app: &AppHandle, cfg: &Config, cancel: &AtomicBool) -> Result<St
 
     while it.peek().is_some() {
         if cancel.load(Ordering::Relaxed) {
-            return Ok(format!("Cancelado. {copied_total} archivos sincronizados."));
+            break;
         }
         // 1) componer lote
         let mut batch: Vec<FileItem> = vec![];
@@ -245,7 +315,7 @@ pub fn run_sync(app: &AppHandle, cfg: &Config, cancel: &AtomicBool) -> Result<St
                 break;
             }
             let before = pending.len();
-            pending.retain(|&i| match helper_status(&helper, &copied[i].1) {
+            pending.retain(|&i| match helper_status(helper, &copied[i].1) {
                 Some(s) if s.uploaded && !s.uploading => false,
                 _ => true,
             });
@@ -269,8 +339,8 @@ pub fn run_sync(app: &AppHandle, cfg: &Config, cancel: &AtomicBool) -> Result<St
         for i in uploaded {
             let (f, target) = &copied[i];
             if cfg.evict {
-                if let Some(s) = helper_status(&helper, target) {
-                    if s.downloaded && !helper_evict(&helper, target) {
+                if let Some(s) = helper_status(helper, target) {
+                    if s.downloaded && !helper_evict(helper, target) {
                         log(app, format!("⚠ No se pudo liberar espacio de {}", f.rel));
                     }
                 }
@@ -283,11 +353,12 @@ pub fn run_sync(app: &AppHandle, cfg: &Config, cancel: &AtomicBool) -> Result<St
         prog.message = "Lote completado".into();
         emit(app, &prog);
         let s = serde_json::to_string(&manifest).map_err(|e| e.to_string())?;
-        fs::write(manifest_path(app), s).map_err(|e| e.to_string())?;
+        fs::write(&mpath, s).map_err(|e| e.to_string())?;
     }
 
     prog.phase = "done".into();
-    prog.message = format!("Sincronizados {copied_total} archivos.");
+    prog.message = format!("{copied_total} archivos sincronizados.");
     emit(app, &prog);
-    Ok(prog.message.clone())
+    log(app, format!("✓ {copied_total} archivos sincronizados."));
+    Ok(copied_total)
 }

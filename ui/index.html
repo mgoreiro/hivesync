@@ -36,7 +36,7 @@
   .empty { color:var(--mut); font-size:13px; padding:4px 0 10px; }
   .chk { display:flex; gap:8px; align-items:center; margin-top:8px; }
   .bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin:10px 0 6px; } .bar > div { height:100%; width:0; background:var(--acc); transition:width .2s; }
-  #status { font-size:13px; color:var(--mut); min-height:18px; } #conn { font-size:12px; margin-top:6px; }
+  #status { font-size:13px; line-height:18px; height:18px; color:var(--mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } #conn { font-size:12px; margin-top:6px; }
   #log { height:110px; overflow:auto; font:12px ui-monospace, Menlo, monospace; color:var(--mut); white-space:pre-wrap; }
   .ok { color:var(--ok); } .err { color:var(--err); }
   .title { display:flex; justify-content:space-between; align-items:flex-start; }
@@ -65,7 +65,7 @@
       <li>Pulsa <b>Sincronizar</b> en una carpeta o <b>Sincronizar todo</b>.</li>
     </ul>
     <h3>Sincronización automática</h3>
-    <p>Escribe los <b>minutos</b> entre sincronizaciones en el campo de cada carpeta (mínimo 1). Vacío = solo manual. El intervalo cuenta desde que termina la última ejecución. Las carpetas se procesan de una en una. Si desmarcas una carpeta, queda excluida de lo automático y de «Sincronizar todo».</p>
+    <p>Cada carpeta nueva se sincroniza <b>una vez al día</b> (1440 minutos; la primera vez, unos 10 minutos después de añadirla). Cambia los <b>minutos</b> entre sincronizaciones en el campo de cada carpeta (mínimo 1). Vacío = solo manual. El intervalo cuenta desde que termina la última ejecución. Las carpetas se procesan de una en una. Si desmarcas una carpeta, queda excluida de lo automático y de «Sincronizar todo».</p>
     <h3>Qué hace en cada ejecución</h3>
     <p>Busca archivos nuevos o modificados, los copia por lotes a Hivenet, espera a que se suban y libera la copia local (quedan en Hivenet y siguen visibles en el Finder). No propaga borrados.</p>
     <h3>Ajustes</h3>
@@ -80,10 +80,10 @@
     <h3>Si algo falla</h3>
     <ul>
       <li>«No encuentro la carpeta de Hivenet»: abre la app de Hivenet e inicia sesión.</li>
-      <li>«Hivenet lleva 30 minutos sin subir»: revisa la conexión y la app de Hivenet; se reintenta en la siguiente ejecución.</li>
+      <li>«Hivenet lleva 30 minutos sin subir»: revisa la conexión y la app de Hivenet (si el contador no avanza, sal de Hivenet y ábrela de nuevo). HiveSync reintenta sola a los 10 minutos, hasta 3 veces.</li>
       <li>Un archivo cancelado a medias se vuelve a copiar en la siguiente ejecución.</li>
     </ul>
-    <div class="about"><b>HiveSync <span id="ver">1.0.1</span></b> · Licencia MIT · © 2026 Miguel Gonzalez Oreiro<br>Manual completo en PDF: incluido en el DMG y en la carpeta docs/ del repositorio.</div>
+    <div class="about"><b>HiveSync <span id="ver">1.0.2</span></b> · Licencia MIT · © 2026 Miguel Gonzalez Oreiro<br>Manual completo en PDF: incluido en el DMG y en la carpeta docs/ del repositorio.</div>
   </div>
 </div></div>
 
@@ -136,6 +136,7 @@ function statusLine(f) {
     parts.push(`<span class="${cls}">${ICON[f.last_status] || ''} ${esc(txt)}</span> · ${ago(f.last_run_at)}`);
   } else parts.push('Nunca sincronizada');
   if (!f.enabled) parts.push('desactivada');
+  else if (f.last_status === 'error' && f.next_run_at) parts.push(`reintento ${inn(f.next_run_at)}`);
   else if (f.interval_min && f.next_run_at) parts.push(`próxima ${inn(f.next_run_at)}`);
   else parts.push('solo manual');
   return parts.join(' · ');
@@ -230,7 +231,8 @@ listen('sync-log-line', e => addLog(e.payload.message, e.payload.ok ? 'ok' : 'er
 listen('sync-progress', e => {
   const p = e.payload;
   $('fill').style.width = (p.total_bytes ? Math.min(100, p.done_bytes / p.total_bytes * 100) : (p.phase === 'done' ? 100 : 0)) + '%';
-  $('status').className = p.phase === 'paused' ? 'err' : ''; $('status').textContent = (p.phase === 'paused' ? '⏸ ' : '') + `[${p.name}] ${p.message}` + (p.total_files ? `  (${p.done_files}/${p.total_files})` : '');
+  $('status').className = p.phase === 'paused' ? 'err' : ''; const st = (p.phase === 'paused' ? '⏸ ' : '') + `[${p.name}] ${p.message}` + (p.total_files ? `  (${p.done_files}/${p.total_files})` : '');
+  $('status').textContent = st; $('status').title = st;
 });
 
 async function init() {

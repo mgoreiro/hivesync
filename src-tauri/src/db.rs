@@ -120,6 +120,14 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 ";
 
+/// Intervalo con el que nace cada carpeta: una vez al día (el usuario lo ajusta).
+pub const DEFAULT_INTERVAL_MIN: i64 = 1440;
+/// Segundos hasta la primera sincronización automática, para dar tiempo a ajustar nombre e intervalo.
+const FIRST_RUN_DELAY: i64 = 600;
+/// Errores seguidos tras los que se deja de reintentar solo.
+const MAX_RETRIES: i64 = 3;
+/// Espera antes de reintentar tras un error.
+const RETRY_SECS: i64 = 600;
 const MAX_RUNS_PER_FOLDER: i64 = 50;
 const COLS: &str = "id, name, source, enabled, interval_min, last_run_at, last_status, last_message, next_run_at";
 
@@ -230,7 +238,12 @@ impl Db {
             n += 1;
             name = format!("{base} ({n})");
         }
-        c.execute("INSERT INTO folders(id,name,source,enabled,created_at) VALUES(?1,?2,?3,1,?4)", params![id, name, source, now()]).map_err(es)?;
+        let t = now();
+        c.execute(
+            "INSERT INTO folders(id,name,source,enabled,interval_min,next_run_at,created_at) VALUES(?1,?2,?3,1,?4,?5,?6)",
+            params![id, name, source, DEFAULT_INTERVAL_MIN, t + FIRST_RUN_DELAY, t],
+        )
+        .map_err(es)?;
         drop(c);
         self.get_folder(&id).ok_or_else(|| "No se pudo crear la carpeta.".into())
     }
@@ -279,7 +292,7 @@ impl Db {
     /// Carpetas activas con intervalo cuya próxima ejecución ya venció.
     pub fn due_folders(&self, at: i64) -> Vec<String> {
         let c = self.conn();
-        let Ok(mut st) = c.prepare("SELECT id FROM folders WHERE enabled=1 AND interval_min IS NOT NULL AND next_run_at IS NOT NULL AND next_run_at<=?1 ORDER BY next_run_at") else { return vec![] };
+        let Ok(mut st) = c.prepare("SELECT id FROM folders WHERE enabled=1 AND next_run_at IS NOT NULL AND next_run_at<=?1 ORDER BY next_run_at") else { return vec![] };
         st.query_map([at], |r| r.get(0)).map(|rows| rows.flatten().collect()).unwrap_or_default()
     }
 
@@ -302,10 +315,19 @@ impl Db {
             )
             .map_err(es)?;
         }
+        // Tras un error se reintenta pronto, hasta MAX_RETRIES errores seguidos.
+        let retry = r.status == "error" && {
+            let mut st = tx.prepare("SELECT status FROM runs WHERE folder_id=?1 ORDER BY id DESC LIMIT ?2").map_err(es)?;
+            let last: Vec<String> = st.query_map(params![id, MAX_RETRIES], |row| row.get(0)).map_err(es)?.flatten().collect();
+            !(last.len() as i64 == MAX_RETRIES && last.iter().all(|x| x == "error"))
+        };
         tx.execute(
             "UPDATE folders SET last_run_at=?2, last_status=?3, last_message=?4,
-             next_run_at = CASE WHEN interval_min IS NULL THEN NULL ELSE ?2 + interval_min*60 END WHERE id=?1",
-            params![id, finished, r.status, r.message],
+             next_run_at = CASE
+               WHEN ?5 THEN ?2 + MIN(?6, COALESCE(interval_min*60, ?6))
+               WHEN interval_min IS NULL THEN NULL
+               ELSE ?2 + interval_min*60 END WHERE id=?1",
+            params![id, finished, r.status, r.message, retry, RETRY_SECS],
         )
         .map_err(es)?;
         tx.commit().map_err(es)
@@ -417,7 +439,7 @@ mod tests {
     #[test]
     fn programacion_y_vencimiento() {
         let db = Db::open_memory().unwrap();
-        let f = db.add_folder("/a", "Uno").unwrap();
+        let f = add_manual(&db, "/a", "Uno");
         // Sin intervalo: nunca vence.
         assert!(db.due_folders(i64::MAX).is_empty());
         let mut e = edit(&f);
@@ -441,6 +463,65 @@ mod tests {
         assert_eq!(db.update_folder(&f.id, &e2).unwrap().next_run_at, None);
     }
 
+    /// Carpeta sin intervalo (solo manual), para los tests que parten de ahí.
+    fn add_manual(db: &Db, src: &str, name: &str) -> Folder {
+        let f = db.add_folder(src, name).unwrap();
+        let mut e = edit(&f);
+        e.interval_min = None;
+        db.update_folder(&f.id, &e).unwrap()
+    }
+
+    #[test]
+    fn carpeta_nueva_se_sincroniza_cada_dia_y_la_primera_vez_pronto() {
+        let db = Db::open_memory().unwrap();
+        let t = now();
+        let f = db.add_folder("/a", "Uno").unwrap();
+        assert_eq!(f.interval_min, Some(1440));
+        let next = f.next_run_at.unwrap();
+        assert!((t + 600 - 2..=t + 600 + 2).contains(&next));
+        assert_eq!(db.due_folders(next), vec![f.id.clone()]);
+        // Tras sincronizar, la siguiente es a las 24 h.
+        db.finish_run(&f.id, 1, 5000, &ok_result(1)).unwrap();
+        assert_eq!(db.get_folder(&f.id).unwrap().next_run_at, Some(5000 + 86_400));
+    }
+
+    fn err_result() -> RunResult {
+        RunResult { status: "error".into(), files: 0, bytes: 0, message: "x".into() }
+    }
+
+    #[test]
+    fn tras_un_error_se_reintenta_hasta_tres_veces() {
+        let db = Db::open_memory().unwrap();
+        // Carpeta manual: reintenta a los 10 min, hasta 3 errores seguidos.
+        let m = add_manual(&db, "/m", "Manual");
+        db.finish_run(&m.id, 1, 1000, &err_result()).unwrap();
+        assert_eq!(db.get_folder(&m.id).unwrap().next_run_at, Some(1600));
+        assert_eq!(db.due_folders(1600), vec![m.id.clone()]);
+        db.finish_run(&m.id, 1, 2000, &err_result()).unwrap();
+        assert_eq!(db.get_folder(&m.id).unwrap().next_run_at, Some(2600));
+        db.finish_run(&m.id, 1, 3000, &err_result()).unwrap();
+        assert_eq!(db.get_folder(&m.id).unwrap().next_run_at, None); // se rinde
+        // Un éxito reinicia la cuenta.
+        db.finish_run(&m.id, 1, 4000, &ok_result(1)).unwrap();
+        db.finish_run(&m.id, 1, 5000, &err_result()).unwrap();
+        assert_eq!(db.get_folder(&m.id).unwrap().next_run_at, Some(5600));
+        // Con intervalo corto manda el intervalo; con uno largo, el reintento.
+        let a = db.add_folder("/a", "A").unwrap();
+        let mut e = edit(&a);
+        e.interval_min = Some(5);
+        db.update_folder(&a.id, &e).unwrap();
+        db.finish_run(&a.id, 1, 1000, &err_result()).unwrap();
+        assert_eq!(db.get_folder(&a.id).unwrap().next_run_at, Some(1300));
+        e.interval_min = Some(120);
+        db.update_folder(&a.id, &e).unwrap();
+        db.finish_run(&a.id, 1, 1000, &err_result()).unwrap();
+        assert_eq!(db.get_folder(&a.id).unwrap().next_run_at, Some(1600));
+        // Tras agotar los reintentos, vuelve al intervalo normal.
+        db.finish_run(&a.id, 1, 2000, &err_result()).unwrap();
+        db.finish_run(&a.id, 1, 3000, &err_result()).unwrap();
+        assert_eq!(db.get_folder(&a.id).unwrap().next_run_at, Some(3000 + 7200));
+    }
+
     #[test]
     fn fin_de_ejecucion_programa_la_siguiente_desde_el_final() {
         let db = Db::open_memory().unwrap();
@@ -454,7 +535,7 @@ mod tests {
         assert_eq!(g.last_status.as_deref(), Some("ok"));
         assert_eq!(g.next_run_at, Some(2000 + 300));
         // Una carpeta manual no se programa.
-        let m = db.add_folder("/m", "Manual").unwrap();
+        let m = add_manual(&db, "/m", "Manual");
         db.finish_run(&m.id, 1, 2, &ok_result(1)).unwrap();
         assert_eq!(db.get_folder(&m.id).unwrap().next_run_at, None);
     }

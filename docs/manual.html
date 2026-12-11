@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><title>Manual de HiveSync 1.0.1</title>
+<html lang="es"><head><meta charset="utf-8"><title>Manual de HiveSync 1.0.2</title>
 <style>
   @page { size: A4; margin: 22mm 20mm; }
   body { font: 11pt/1.5 -apple-system, "Helvetica Neue", sans-serif; color:#1d1d1f; margin:0; }
@@ -17,7 +17,7 @@
 </style></head><body>
 
 <div class="cover">
-  <h1>HiveSync</h1><div class="v">Manual de usuario · versión 1.0.1</div>
+  <h1>HiveSync</h1><div class="v">Manual de usuario · versión 1.0.2</div>
   <div class="d">Sincroniza carpetas locales con tu almacenamiento de Hivenet y libera el espacio en tu Mac.</div>
   <div class="a">Miguel Gonzalez Oreiro · Licencia MIT · 2026</div>
 </div>
@@ -38,7 +38,7 @@
 <ul><li>macOS con la app de Hivenet instalada y la sesión iniciada.</li><li>Una cuenta de Hivenet con almacenamiento Store.</li><li>Conexión a Internet para que Hivenet suba los archivos.</li></ul>
 
 <h2>3. Instalación</h2>
-<ol><li>Abre el archivo <code>HiveSync-1.0.1.dmg</code>.</li><li>Arrastra <b>HiveSync</b> a la carpeta <b>Applications</b>.</li><li>Expulsa el disco HiveSync desde el Finder.</li><li>Abre HiveSync desde Aplicaciones.</li></ol>
+<ol><li>Abre el archivo <code>HiveSync-1.0.2.dmg</code>.</li><li>Arrastra <b>HiveSync</b> a la carpeta <b>Applications</b>.</li><li>Expulsa el disco HiveSync desde el Finder.</li><li>Abre HiveSync desde Aplicaciones.</li></ol>
 <div class="note"><b>La app no está firmada con un certificado de Apple.</b> Solo lleva firma ad-hoc, así que macOS la bloquea la primera vez que la abres («no se puede verificar que está libre de software malicioso» o «está dañada»). Solo hace falta una vez:
 <ul><li><b>macOS 15 o posterior:</b> intenta abrir HiveSync, ve a Ajustes del Sistema → Privacidad y seguridad, baja hasta el aviso de HiveSync y pulsa <b>Abrir igualmente</b>.</li>
 <li><b>Versiones anteriores:</b> clic derecho sobre HiveSync → <b>Abrir</b> → <b>Abrir</b>.</li>
@@ -50,6 +50,7 @@
 <li>Abre HiveSync. Al pie de la lista de carpetas debe verse <b>● Hivenet detectado</b>.</li>
 <li>Pulsa <b>+ Añadir carpeta</b> y elige la carpeta local que quieres copiar.</li>
 <li>Revisa el <b>nombre en Hivenet</b>: es la carpeta que se creará dentro de <code>My Disk</code>. Se rellena con el nombre de la carpeta local; si ya existe otro igual, se le añade un número, por ejemplo «Fotos (2)».</li>
+<li>La carpeta queda programada para sincronizarse <b>una vez al día</b>; la primera vez, unos 10 minutos después de añadirla. Si quieres otro intervalo, o ninguno, cámbialo ahora (ver «Sincronización automática»).</li>
 <li>Pulsa <b>Sincronizar</b>. Verás el progreso, la fase y el registro en la parte baja.</li>
 </ol>
 <p>Repite el paso 3 con tantas carpetas como quieras. Cada una tiene su propio nombre, intervalo y estado.</p>
@@ -59,7 +60,7 @@
 <tr><td>Botón <b>?</b> (arriba a la derecha)</td><td>Abre la ayuda. También con <kbd>⌘</kbd><kbd>?</kbd>. Se cierra con <kbd>Esc</kbd>.</td></tr>
 <tr><td>Casilla de cada carpeta</td><td>Activa o desactiva la carpeta. Una carpeta desactivada no se sincroniza sola ni con «Sincronizar todo».</td></tr>
 <tr><td>Nombre</td><td>Nombre de la carpeta dentro de <code>My Disk</code>. Debe ser de un solo nivel: sin «/» ni «:» y sin empezar por punto. No puede repetirse (sin distinguir mayúsculas).</td></tr>
-<tr><td>Intervalo (minutos)</td><td>Cada cuántos minutos se sincroniza sola. Mínimo 1. Vacío = solo manual.</td></tr>
+<tr><td>Intervalo (minutos)</td><td>Cada cuántos minutos se sincroniza sola. Por defecto, 1440 (una vez al día). Mínimo 1. Vacío = solo manual.</td></tr>
 <tr><td><b>Sincronizar</b></td><td>Pone la carpeta en la cola de inmediato.</td></tr>
 <tr><td>✕</td><td>Quita la carpeta de HiveSync. Borra su registro, pero no toca nada en Hivenet ni en tu Mac.</td></tr>
 <tr><td><b>Cambiar…</b></td><td>Cambia la carpeta local de origen. La carpeta se vuelve a copiar entera.</td></tr>
@@ -82,6 +83,7 @@
 <li>El intervalo cuenta desde que <b>termina</b> la última ejecución, no desde que empieza.</li>
 <li>Una carpeta que ya está en cola o en curso no se vuelve a encolar.</li>
 <li>Si el Mac estuvo dormido o la app cerrada, al volver se hace <b>una sola</b> ejecución; no se recuperan las perdidas.</li>
+<li>Si una ejecución falla, se <b>reintenta sola a los 10 minutos</b> (o antes, si el intervalo de la carpeta es menor), hasta 3 errores seguidos. Después vuelve a su intervalo, o queda en manual si no tiene. La línea de estado muestra «reintento en…». Un éxito reinicia la cuenta.</li>
 </ul>
 <p>Ejemplo: «Fotos» cada 60 minutos y «Documentos» cada 15. Documentos se revisa cuatro veces por hora, pero si Fotos está subiendo, espera su turno.</p>
 
@@ -120,7 +122,7 @@
 <h2>11. Solución de problemas</h2>
 <table><tr><th>Síntoma</th><th>Causa y solución</th></tr>
 <tr><td>«No encuentro la carpeta de Hivenet»</td><td>La app de Hivenet no está abierta o no has iniciado sesión. Ábrela y comprueba que <code>My Disk</code> aparece en el Finder.</td></tr>
-<tr><td>«Hivenet lleva 30 minutos sin subir archivos»</td><td>La subida está parada. Revisa tu conexión y la app de Hivenet. Se reintenta en la siguiente ejecución.</td></tr>
+<tr><td>«Hivenet lleva 30 minutos sin subir archivos»</td><td>La subida está parada. Revisa tu conexión y la app de Hivenet; si dice «Sincronizando» pero el contador no avanza, <b>sal de Hivenet y vuelve a abrirla</b> (a veces su extensión se atasca). HiveSync reintenta sola a los 10 minutos.</td></tr>
 <tr><td>La ejecución termina en error al empezar</td><td>La carpeta de origen ya no existe o el nombre en Hivenet no es válido. Corrígelo en la fila de la carpeta.</td></tr>
 <tr><td>«Sincronizando…» pero no avanza, línea en rojo con ⏸</td><td>Pausa por poco espacio en disco. Libera espacio o baja la reserva en Ajustes.</td></tr>
 <tr><td>Los archivos ocupan espacio local tras subirse</td><td>Comprueba que «Liberar espacio local» está activado. Si un archivo no se pudo liberar, el registro lo indica con «⚠».</td></tr>
@@ -131,7 +133,7 @@
 <ul><li>Solo copia de local a la nube. <b>No propaga borrados</b>: lo que borres en tu Mac sigue en Hivenet.</li>
 <li>Solo macOS, y con la app de Hivenet en ejecución.</li>
 <li>Si cancelas durante la subida de un archivo, ese archivo queda copiado en Hivenet sin registrar y se vuelve a copiar en la siguiente sincronización.</li>
-<li>Se ignoran los enlaces simbólicos, <code>.DS_Store</code> y los archivos <code>._*</code>.</li>
+<li>Se ignoran los enlaces simbólicos y los archivos basura de macOS y Windows: <code>.DS_Store</code>, <code>._*</code>, <code>.localized</code>, <code>Icon</code> (icono personalizado de Finder), <code>.Spotlight-V100</code>, <code>.Trashes</code>, <code>.fseventsd</code>, <code>.TemporaryItems</code>, <code>Thumbs.db</code> y <code>desktop.ini</code>.</li>
 <li>La app no está firmada ni notarizada.</li></ul>
 
 <h2>13. Desinstalación</h2>
@@ -139,6 +141,6 @@
 <p>Tus archivos en Hivenet no se tocan.</p>
 
 <h2>14. Licencia</h2>
-<p>HiveSync 1.0.1 es software libre bajo la licencia <b>MIT</b>. Copyright © 2026 Miguel Gonzalez Oreiro (mgoreiro@gmail.com). El código está en un repositorio público de GitHub: github.com/mgoreiro/hivesync. El texto completo de la licencia está en el archivo <code>LICENSE</code>.</p>
+<p>HiveSync 1.0.2 es software libre bajo la licencia <b>MIT</b>. Copyright © 2026 Miguel Gonzalez Oreiro (mgoreiro@gmail.com). El código está en un repositorio público de GitHub: github.com/mgoreiro/hivesync. El texto completo de la licencia está en el archivo <code>LICENSE</code>.</p>
 <p>HiveSync es un proyecto independiente y no está afiliado a Hivenet.</p>
 </body></html>

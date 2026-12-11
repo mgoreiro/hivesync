@@ -159,11 +159,21 @@ fn wait_for_space(app: &AppHandle, root: &Path, reserve_mb: u64, need: u64, canc
 
 // ---------- escaneo ----------
 
+/// Archivos y carpetas basura de macOS/Windows que no se copian (Hivenet puede atascarse con ellos).
+pub fn is_junk(name: &str) -> bool {
+    name.starts_with("._")
+        || matches!(
+            name,
+            ".DS_Store" | ".localized" | "Icon\r" | ".VolumeIcon.icns" | ".apdisk" | ".Spotlight-V100" | ".Trashes" | ".fseventsd" | ".TemporaryItems"
+                | ".DocumentRevisions-V100" | "Thumbs.db" | "desktop.ini"
+        )
+}
+
 fn scan(root: &Path, dir: &Path, out: &mut Vec<FileItem>) -> std::io::Result<()> {
     for e in fs::read_dir(dir)? {
         let e = e?;
         let name = e.file_name().to_string_lossy().to_string();
-        if name == ".DS_Store" || name.starts_with("._") {
+        if is_junk(&name) {
             continue;
         }
         let ft = e.file_type()?;
@@ -341,6 +351,16 @@ mod tests {
         assert_eq!(pick_batch(&[900, 10], 1_000, 500), 1); // mayor que el lote pero cabe
         assert_eq!(pick_batch(&[900, 10], 800, 500), 0); // no cabe: pausa
         assert_eq!(pick_batch(&[], 800, 500), 0);
+    }
+
+    #[test]
+    fn ignora_archivos_basura() {
+        for n in [".DS_Store", ".localized", "Icon\r", "._foto.jpg", "Thumbs.db", ".Spotlight-V100", "desktop.ini"] {
+            assert!(is_junk(n), "{n}");
+        }
+        for n in ["Icon", "foto.jpg", ".gitignore", "localized", "Icono.png"] {
+            assert!(!is_junk(n), "{n}");
+        }
     }
 
     #[test]

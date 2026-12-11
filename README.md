@@ -1,6 +1,6 @@
 # HiveSync
 
-**Versión 1.0.1** · Licencia [MIT](LICENSE) · [Manual de usuario (PDF)](docs/HiveSync-Manual-1.0.1.pdf) · [Cambios](CHANGELOG.md)
+**Versión 1.0.2** · Licencia [MIT](LICENSE) · [Manual de usuario (PDF)](docs/HiveSync-Manual-1.0.2.pdf) · [Cambios](CHANGELOG.md)
 
 App de escritorio para macOS que copia una o varias carpetas locales a tu almacenamiento de **Hivenet** (Store) y libera el espacio local cuando termina de subir.
 
@@ -16,7 +16,7 @@ La app de Hivenet para macOS monta tu almacenamiento como una carpeta normal med
 
 HiveSync no usa ninguna API de Hivenet. Copia archivos a esa carpeta y deja que la app de Hivenet los cifre y suba.
 
-Puedes añadir tantas carpetas locales como quieras. Cada una tiene un **nombre propio** dentro de `My Disk` (por ejemplo, `~/Fotos` → `My Disk/Fotos 2026`) y, opcionalmente, un **intervalo en minutos** para sincronizarse sola. Sin intervalo, solo se sincroniza a mano.
+Puedes añadir tantas carpetas locales como quieras. Cada una tiene un **nombre propio** dentro de `My Disk` (por ejemplo, `~/Fotos` → `My Disk/Fotos 2026`) y, opcionalmente, un **intervalo en minutos** para sincronizarse sola. Por defecto, cada carpeta nueva se sincroniza **una vez al día** (1440 minutos; la primera, 10 minutos después de añadirla, para dar tiempo a ajustar el nombre y el intervalo). Puedes cambiar el intervalo o dejarlo vacío para sincronizar solo a mano.
 
 Cada sincronización se hace por lotes:
 
@@ -33,6 +33,7 @@ Hivenet no libera el espacio por sí sola, por eso el paso 4 lo hace HiveSync. A
 - Un planificador revisa cada 20 s qué carpetas activas tienen la próxima ejecución vencida y las pone en una cola.
 - Un único trabajador procesa la cola de una en una, para no saturar la subida de Hivenet. Una carpeta que ya está en cola o en curso no se vuelve a encolar.
 - El intervalo cuenta desde que **termina** la última ejecución.
+- Si una ejecución falla (por ejemplo, Hivenet no sube nada en 30 minutos), se **reintenta sola a los 10 minutos**, hasta 3 errores seguidos; después vuelve a su intervalo o queda en manual. Un éxito reinicia la cuenta.
 - Si el Mac estuvo dormido o la app cerrada, al volver se hace una sola ejecución (no se recuperan las perdidas).
 - Al cerrar la ventana, la app sigue en la barra de menú y continúa sincronizando. "Salir" del icono de la barra la cierra del todo. Opcionalmente se abre al iniciar sesión, sin ventana.
 
@@ -60,7 +61,7 @@ Cambiar el nombre o el origen de una carpeta reinicia su registro de archivos y 
 
 ## Instalación
 
-1. Descarga `HiveSync-1.0.1.dmg` (o genéralo con `scripts/release.sh`).
+1. Descarga `HiveSync-1.0.2.dmg` (o genéralo con `scripts/release.sh`).
 2. Ábrelo y arrastra **HiveSync** a **Applications**.
 3. La app no está firmada con un certificado de Apple (solo con firma ad-hoc), así que macOS la bloquea la primera vez:
    - **macOS 15 o posterior:** intenta abrirla, ve a **Ajustes del Sistema → Privacidad y seguridad**, baja hasta el aviso de HiveSync y pulsa **Abrir igualmente**.
@@ -101,7 +102,7 @@ La app no está firmada, así que macOS puede pedir confirmación la primera vez
 1. Abre la app de Hivenet y comprueba que `My Disk` aparece en el Finder.
 2. Abre HiveSync y pulsa **Añadir carpeta** para cada carpeta local. El nombre en Hivenet se rellena con el de la carpeta (y se hace único si ya existe); puedes cambiarlo.
 3. El nombre debe ser de un solo nivel: sin barras ni dos puntos y sin empezar por punto.
-4. Para sincronizar sola, escribe los minutos en el campo de intervalo (mínimo 1). Vacío = solo manual.
+4. Cada carpeta nueva queda programada una vez al día (1440 min). Para cambiarlo, escribe otros minutos en el campo de intervalo (mínimo 1). Vacío = solo manual.
 5. Pulsa **Sincronizar** en una carpeta o **Sincronizar todo**. Desmarcar una carpeta la excluye de las ejecuciones automáticas y de "Sincronizar todo".
 
 ## Tests
@@ -110,10 +111,11 @@ La app no está firmada, así que macOS puede pedir confirmación la primera vez
 cd src-tauri && cargo test
 ```
 
-Cubren la base de datos (unicidad de nombres, programación, historial, cascada), la cola de trabajos y el cálculo de espacio libre y tamaño de lote (22 tests).
+Cubren la base de datos (unicidad de nombres, programación, historial, cascada), la cola de trabajos y el cálculo de espacio libre y tamaño de lote (24 tests).
 
 ## Límites conocidos
 
+- No copia archivos basura de macOS/Windows: `.DS_Store`, `._*`, `.localized`, `Icon` (el archivo oculto de icono de Finder), `.Spotlight-V100`, `.Trashes`, `.fseventsd`, `.TemporaryItems`, `Thumbs.db`, `desktop.ini` y similares.
 - Solo local → nube. No propaga borrados: lo que borres en local sigue en Hivenet.
 - Solo macOS, y con la app de Hivenet en ejecución.
 - Si Hivenet lleva 30 minutos sin subir nada, la sincronización se detiene con un error.

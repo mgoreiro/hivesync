@@ -1,5 +1,14 @@
 # Cambios
 
+## 1.0.2 — 2026-12-11
+
+- **Carpetas nuevas con sincronización diaria por defecto** (1440 min; la primera, 10 minutos después de añadirla). El usuario puede ajustar o quitar el intervalo.
+- **Reintento automático:** si una ejecución falla, se repite sola a los 10 minutos, hasta 3 errores seguidos (también en carpetas sin intervalo). La interfaz muestra «reintento en…».
+- **Archivos basura ignorados:** `.localized`, `Icon` (icono de Finder), `.Spotlight-V100`, `.Trashes`, `.fseventsd`, `.TemporaryItems`, `Thumbs.db`, `desktop.ini`, además de `.DS_Store` y `._*`.
+- **Interfaz estable:** el texto de estado bajo la barra de progreso ocupa siempre una línea (se corta con «…» y el texto completo sale al pasar el ratón), para que la ventana ya no se mueva.
+- **Icono nuevo:** hexágono de panal con flecha de subida sobre fondo naranja. El fuente vectorial está en `assets/icon.svg`.
+- Ayuda y manual: qué hacer si Hivenet se atasca (reiniciarla).
+
 ## 1.0.1 — 2026-12-10
 
 - **Corrige que la app no se pudiera abrir:** el paquete tenía la firma rota y macOS lo bloqueaba como «dañado». Ahora se firma el paquete completo (firma ad-hoc) y se verifica al empaquetar.

@@ -125,6 +125,12 @@ pub fn pick_batch(sizes: &[u64], budget: u64, batch_max: u64) -> usize {
     n
 }
 
+/// ¿El archivo que ya está en Hivenet es el mismo que el de origen? Mismo tamaño y copiado
+/// después de la última modificación del origen.
+pub fn can_adopt(dest_size: u64, dest_mtime: i64, size: u64, mtime: i64) -> bool {
+    dest_size == size && dest_mtime >= mtime
+}
+
 fn mb(b: u64) -> u64 {
     b / 1_000_000
 }
@@ -271,7 +277,26 @@ pub fn run_folder(app: &AppHandle, db: &Db, settings: &Settings, folder: &Folder
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("No puedo crear {}: {e}", parent.display()))?;
             }
-            match fs::copy(&f.abs, &target) {
+            // Si ya está en Hivenet (de una ejecución anterior que no llegó a registrarse), no se
+            // vuelve a copiar: sobrescribir un archivo liberado ("dataless") falla con EDEADLK.
+            if let Ok(md) = fs::metadata(&target) {
+                let dmtime = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0);
+                if md.is_file() && can_adopt(md.len(), dmtime, f.size, f.mtime) {
+                    copied.push((f, target));
+                    continue;
+                }
+                // Distinto (por ejemplo, una copia a medias de una ejecución cancelada): se borra el destino y se copia de nuevo.
+                if let Err(e) = fs::remove_file(&target) {
+                    log(app, format!("⚠ No se pudo reemplazar {}: {e}", f.rel));
+                    continue;
+                }
+            }
+            let mut res = fs::copy(&f.abs, &target);
+            if matches!(&res, Err(e) if e.raw_os_error() == Some(11)) {
+                let _ = fs::remove_file(&target);
+                res = fs::copy(&f.abs, &target);
+            }
+            match res {
                 Ok(_) => copied.push((f, target)),
                 Err(e) => log(app, format!("⚠ No se pudo copiar {}: {e}", f.rel)),
             }
@@ -351,6 +376,14 @@ mod tests {
         assert_eq!(pick_batch(&[900, 10], 1_000, 500), 1); // mayor que el lote pero cabe
         assert_eq!(pick_batch(&[900, 10], 800, 500), 0); // no cabe: pausa
         assert_eq!(pick_batch(&[], 800, 500), 0);
+    }
+
+    #[test]
+    fn adopta_solo_si_es_el_mismo_archivo() {
+        assert!(can_adopt(100, 2000, 100, 1500)); // copiado después de la última modificación
+        assert!(can_adopt(100, 1500, 100, 1500));
+        assert!(!can_adopt(100, 1000, 100, 1500)); // el origen cambió después de copiarlo
+        assert!(!can_adopt(99, 2000, 100, 1500)); // distinto tamaño
     }
 
     #[test]
